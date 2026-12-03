@@ -318,6 +318,10 @@ name = "bloom"
 required-features = ["bloom"]
 
 [[example]]
+name = "search"
+required-features = ["search"]
+
+[[example]]
 name = "streams"
 required-features = ["streams"]
 
