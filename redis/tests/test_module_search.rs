@@ -1913,12 +1913,7 @@ where
     F: FnMut(&str),
 {
     create_products_index(con, sync);
-    let added: usize = redis::cmd("FT.DICTADD")
-        .arg("spellcheck_brands")
-        .arg("shoez")
-        .query(con)
-        .unwrap();
-    assert_eq!(added, 1);
+    assert_eq!(con.ft_dictadd("spellcheck_brands", "shoez"), Ok(1));
 
     let reply: SpellCheckReply = con
         .ft_spellcheck(PRODUCTS_INDEX, "shoos bots", &SpellCheckOptions::new())
@@ -2071,6 +2066,543 @@ fn run_ft_suggestion_commands_on_a_key_of_another_type<C: redis::ConnectionLike>
 fn test_module_search_ft_suggestion_commands_on_a_key_of_another_type() {
     let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
     run_ft_suggestion_commands_on_a_key_of_another_type(&mut ctx.connection());
+}
+
+// FT.DROPINDEX and FT._LIST
+
+/// Creates an index over the keys that start with `prefix`, and adds one document to it.
+/// Returns the key of the document.
+fn create_index_with_a_document<C, F>(
+    con: &mut C,
+    index_name: &str,
+    prefix: &str,
+    on_created: &mut F,
+) -> String
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    let options = CreateOptions::new().on(IndexDataType::Hash).prefix(prefix);
+    let schema = SearchSchema::new(TEXT_FIELD_NAME, SchemaTextField::new());
+    assert_eq!(
+        con.ft_create(index_name, &options, &schema),
+        Ok("OK".to_string())
+    );
+    on_created(index_name);
+    let key = format!("{prefix}1");
+    assert_eq!(con.hset(&key, TEXT_FIELD_NAME, "one"), Ok(1));
+    key
+}
+
+fn run_ft_list<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_index_with_a_document(con, "list_index_a", "list_a:", &mut on_created);
+    create_index_with_a_document(con, "list_index_b", "list_b:", &mut on_created);
+
+    let index_names: Vec<String> = con.ft_list().unwrap();
+    // The readiness wait of a valkey-search cluster can leave a probe index of its own.
+    let mut index_names: Vec<String> = index_names
+        .into_iter()
+        .filter(|name| name.starts_with("list_index_"))
+        .collect();
+    index_names.sort();
+    assert_eq!(index_names, vec!["list_index_a", "list_index_b"]);
+}
+
+#[test]
+fn test_module_search_ft_list() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    run_ft_list(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_dropindex_keeps_the_documents<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    let key = create_index_with_a_document(con, "kept_index", "kept:", &mut on_created);
+
+    assert_eq!(
+        con.ft_dropindex("kept_index", &DropIndexOptions::new()),
+        Ok(())
+    );
+    assert_eq!(con.exists(&key), Ok(true));
+}
+
+#[test]
+fn test_module_search_ft_dropindex_keeps_the_documents() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    let mut con = ctx.connection();
+    run_ft_dropindex_keeps_the_documents(&mut con, |_| {});
+    assert_eq!(con.ft_list(), Ok(Vec::<String>::new()));
+}
+
+fn run_ft_dropindex_deletes_the_documents<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20);
+
+    let key = create_index_with_a_document(con, "deleted_index", "deleted:", &mut on_created);
+
+    let options = DropIndexOptions::new().delete_documents();
+    assert_eq!(con.ft_dropindex("deleted_index", &options), Ok(()));
+    // The server deletes the documents after it replies.
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    while con.exists(&key) == Ok(true) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{key} was not deleted within {TIMEOUT:?}"
+        );
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+#[test]
+fn test_module_search_ft_dropindex_deletes_the_documents() {
+    // valkey-search has no DD argument, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_dropindex_deletes_the_documents(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_dropindex_rejects_delete_documents<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_index_with_a_document(con, "rejected_index", "rejected:", &mut on_created);
+
+    let options = DropIndexOptions::new().delete_documents();
+    let error = con
+        .ft_dropindex::<_, ()>("rejected_index", &options)
+        .unwrap_err();
+    assert_eq!(
+        server_error_message(error),
+        "ERR wrong number of arguments for 'FT.DROPINDEX' command"
+    );
+}
+
+#[test]
+fn test_module_search_ft_dropindex_rejects_delete_documents() {
+    let ctx = run_test_if_version_supported!(VALKEY_SEARCH_ANY, &[Module::Search]);
+    run_ft_dropindex_rejects_delete_documents(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_dropindex_of_a_missing_index<C: redis::ConnectionLike>(con: &mut C) {
+    let error = con
+        .ft_dropindex::<_, ()>("missing_index", &DropIndexOptions::new())
+        .unwrap_err();
+    let message = server_error_message(error);
+    // Each server, and older Redis versions, word the error differently.
+    assert!(
+        [
+            "missing_index: no such index",
+            "SEARCH_INDEX_NOT_FOUND Index not found: missing_index",
+            "Index with name 'missing_index' not found in database 0",
+        ]
+        .contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn test_module_search_ft_dropindex_of_a_missing_index() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    run_ft_dropindex_of_a_missing_index(&mut ctx.connection());
+}
+
+// FT.ALIASADD, FT.ALIASUPDATE and FT.ALIASDEL
+
+/// Returns the name of the index that `name` resolves to, where `name` is an index or an alias.
+fn resolve_index_name<C: redis::ConnectionLike>(
+    con: &mut C,
+    name: &str,
+) -> redis::RedisResult<String> {
+    let mut info: std::collections::HashMap<String, redis::Value> =
+        redis::cmd("FT.INFO").arg(name).query(con)?;
+    redis::from_redis_value(info.remove("index_name").unwrap()).map_err(Into::into)
+}
+
+/// Polls until `name` resolves to `expected`, where `None` means that it does not resolve. In a
+/// cluster, a change to an alias reaches the other nodes after the command replies.
+fn wait_until_resolved<C: redis::ConnectionLike>(con: &mut C, name: &str, expected: Option<&str>) {
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20);
+
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    loop {
+        let resolved = resolve_index_name(con, name);
+        if resolved.as_deref().ok() == expected {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{name} still resolved to {resolved:?} after {TIMEOUT:?}"
+        );
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+fn run_ft_alias_commands<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_index_with_a_document(con, "alias_index_a", "alias_a:", &mut on_created);
+    create_index_with_a_document(con, "alias_index_b", "alias_b:", &mut on_created);
+
+    assert_eq!(con.ft_aliasadd("alias", "alias_index_a"), Ok(()));
+    wait_until_resolved(con, "alias", Some("alias_index_a"));
+
+    assert_eq!(con.ft_aliasupdate("alias", "alias_index_b"), Ok(()));
+    wait_until_resolved(con, "alias", Some("alias_index_b"));
+
+    assert_eq!(con.ft_aliasdel("alias"), Ok(()));
+    wait_until_resolved(con, "alias", None);
+    let message = server_error_message(resolve_index_name(con, "alias").unwrap_err());
+    // Older Redis versions word the error differently.
+    assert!(
+        [
+            "alias: no such index",
+            "SEARCH_INDEX_NOT_FOUND Index not found: alias",
+        ]
+        .contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+
+    let error = con.ft_aliasdel::<_, ()>("alias").unwrap_err();
+    assert_eq!(server_error_message(error), "Alias does not exist");
+}
+
+#[test]
+fn test_module_search_ft_alias_commands() {
+    // valkey-search has no alias commands, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_alias_commands(&mut ctx.connection(), |_| {});
+}
+
+// FT.ALTER
+
+/// Returns the names of the attributes of an index, sorted.
+fn attribute_names<C: redis::ConnectionLike>(con: &mut C, index_name: &str) -> Vec<String> {
+    type Entries = std::collections::HashMap<String, redis::Value>;
+    let mut info: Entries = redis::cmd("FT.INFO").arg(index_name).query(con).unwrap();
+    let attributes: Vec<Entries> =
+        redis::from_redis_value(info.remove("attributes").unwrap()).unwrap();
+    let mut names: Vec<String> = attributes
+        .into_iter()
+        .map(|mut attribute| {
+            redis::from_redis_value(attribute.remove("attribute").unwrap()).unwrap()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+fn run_ft_alter<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20);
+
+    create_index_with_a_document(con, "altered_index", "altered:", &mut on_created);
+    assert_eq!(attribute_names(con, "altered_index"), vec![TEXT_FIELD_NAME]);
+
+    let schema = schema! {
+        NUMERIC_FIELD_NAME => SchemaNumericField::new(),
+        TAG_FIELD_NAME => SchemaTagField::new(),
+    };
+    assert_eq!(
+        con.ft_alter("altered_index", &AlterOptions::new(), &schema),
+        Ok(())
+    );
+    // In a cluster, the new attributes reach the other nodes after the command replies.
+    let expected = vec![TAG_FIELD_NAME, NUMERIC_FIELD_NAME, TEXT_FIELD_NAME];
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    loop {
+        let names = attribute_names(con, "altered_index");
+        if names == expected {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "attributes were still {names:?} after {TIMEOUT:?}"
+        );
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+#[test]
+fn test_module_search_ft_alter() {
+    // valkey-search has no FT.ALTER, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_alter(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_alter_of_a_missing_index<C: redis::ConnectionLike>(con: &mut C) {
+    let schema = SearchSchema::new(TEXT_FIELD_NAME, SchemaTextField::new());
+    let error = con
+        .ft_alter::<_, ()>("missing_index", &AlterOptions::new(), &schema)
+        .unwrap_err();
+    let message = server_error_message(error);
+    // Older Redis versions word the error differently.
+    assert!(
+        [
+            "missing_index: no such index",
+            "SEARCH_INDEX_NOT_FOUND Index not found: missing_index",
+        ]
+        .contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn test_module_search_ft_alter_of_a_missing_index() {
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_alter_of_a_missing_index(&mut ctx.connection());
+}
+
+/// Polls until the dictionary holds exactly the given terms, because a cluster applies a
+/// dictionary change on the other nodes after the command returns.
+fn wait_until_dict_holds<C: redis::ConnectionLike>(con: &mut C, dict: &str, expected: &[&str]) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let mut terms: Vec<String> = con.ft_dictdump(dict).unwrap();
+        terms.sort_unstable();
+        if terms == expected {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{dict} holds {terms:?}, expected {expected:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn run_ft_dict_commands<C: redis::ConnectionLike>(con: &mut C) {
+    let dict = "dict_commands_brands";
+    assert_eq!(con.ft_dictdump(dict), Ok(Vec::<String>::new()));
+
+    assert_eq!(con.ft_dictadd(dict, &["acme", "globex", "initech"]), Ok(3));
+    wait_until_dict_holds(con, dict, &["acme", "globex", "initech"]);
+
+    // Only the new term counts.
+    assert_eq!(con.ft_dictadd(dict, &["acme", "umbrella"]), Ok(1));
+    wait_until_dict_holds(con, dict, &["acme", "globex", "initech", "umbrella"]);
+
+    // Only the term that the dictionary holds counts.
+    assert_eq!(con.ft_dictdel(dict, &["globex", "missing_term"]), Ok(1));
+    wait_until_dict_holds(con, dict, &["acme", "initech", "umbrella"]);
+
+    assert_eq!(con.ft_dictdel(dict, "acme"), Ok(1));
+    wait_until_dict_holds(con, dict, &["initech", "umbrella"]);
+}
+
+#[test]
+fn test_module_search_ft_dict_commands() {
+    // valkey-search has no dictionaries, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_dict_commands(&mut ctx.connection());
+}
+
+/// Polls until `read` returns `expected`, because a cluster applies a change on the other
+/// nodes after the command returns.
+fn wait_until_equal<T, R>(expected: &T, mut read: R)
+where
+    T: PartialEq + std::fmt::Debug,
+    R: FnMut() -> T,
+{
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let value = read();
+        if &value == expected {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "got {value:?}, expected {expected:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn assert_missing_index_error(error: redis::RedisError) {
+    let message = server_error_message(error);
+    // Older Redis versions word the error differently.
+    assert!(
+        [
+            "missing_index: no such index",
+            "SEARCH_INDEX_NOT_FOUND Index not found: missing_index",
+        ]
+        .contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+}
+
+type SynonymGroups = std::collections::HashMap<String, Vec<String>>;
+
+fn run_ft_synonym_commands<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    let index = "synonym_index";
+    create_index_with_a_document(con, index, "synonym:", &mut on_created);
+    assert_eq!(con.ft_syndump(index), Ok(SynonymGroups::new()));
+
+    assert_eq!(
+        con.ft_synupdate(
+            index,
+            "footwear",
+            &SynUpdateOptions::new(),
+            &["shoes", "sneakers"]
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        con.ft_synupdate(
+            index,
+            "sport",
+            &SynUpdateOptions::new().skip_initial_scan(),
+            &["sneakers", "ball"]
+        ),
+        Ok(())
+    );
+
+    let expected: SynonymGroups = [
+        ("shoes", vec!["footwear"]),
+        ("sneakers", vec!["footwear", "sport"]),
+        ("ball", vec!["sport"]),
+    ]
+    .into_iter()
+    .map(|(term, groups)| {
+        let groups = groups.into_iter().map(str::to_owned).collect();
+        (term.to_owned(), groups)
+    })
+    .collect();
+    wait_until_equal(&expected, || {
+        let mut groups_of_term: SynonymGroups = con.ft_syndump(index).unwrap();
+        for groups in groups_of_term.values_mut() {
+            groups.sort_unstable();
+        }
+        groups_of_term
+    });
+}
+
+#[test]
+fn test_module_search_ft_synonym_commands() {
+    // valkey-search has no synonym groups, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_synonym_commands(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_synonym_commands_of_a_missing_index<C: redis::ConnectionLike>(con: &mut C) {
+    let error = con
+        .ft_synupdate::<_, _, _, ()>(
+            "missing_index",
+            "footwear",
+            &SynUpdateOptions::new(),
+            "shoes",
+        )
+        .unwrap_err();
+    assert_missing_index_error(error);
+
+    let error = con
+        .ft_syndump::<_, SynonymGroups>("missing_index")
+        .unwrap_err();
+    assert_missing_index_error(error);
+}
+
+#[test]
+fn test_module_search_ft_synonym_commands_of_a_missing_index() {
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_synonym_commands_of_a_missing_index(&mut ctx.connection());
+}
+
+fn run_ft_tagvals<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    let index = "tagvals_index";
+    let options = CreateOptions::new()
+        .on(IndexDataType::Hash)
+        .prefix("tagvals:");
+    let schema = schema! {
+        TEXT_FIELD_NAME => SchemaTextField::new(),
+        TAG_FIELD_NAME => SchemaTagField::new(),
+    };
+    assert_eq!(
+        con.ft_create(index, &options, &schema),
+        Ok("OK".to_string())
+    );
+    on_created(index);
+    for (id, condition) in [(1, "new"), (2, "used"), (3, "new"), (4, "refurbished")] {
+        let key = format!("tagvals:{id}");
+        assert_eq!(con.hset(key, TAG_FIELD_NAME, condition), Ok(1));
+    }
+
+    let expected = ["new", "refurbished", "used"].map(str::to_owned).to_vec();
+    wait_until_equal(&expected, || {
+        let mut values: Vec<String> = con.ft_tagvals(index, TAG_FIELD_NAME).unwrap();
+        values.sort_unstable();
+        values
+    });
+}
+
+#[test]
+fn test_module_search_ft_tagvals() {
+    // valkey-search has no FT.TAGVALS, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_tagvals(&mut ctx.connection(), |_| {});
+}
+
+#[test]
+fn test_module_search_ft_tagvals_of_a_text_field() {
+    // This runs on standalone only: a Redis 8.0 cluster replies with a damaged error text.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    let mut con = ctx.connection();
+    create_index_with_a_document(&mut con, "tagvals_text_index", "tagvals_text:", &mut |_| {});
+
+    let error = con
+        .ft_tagvals::<_, _, Vec<String>>("tagvals_text_index", TEXT_FIELD_NAME)
+        .unwrap_err();
+    let message = server_error_message(error);
+    // Older Redis versions word the error without the error code.
+    assert!(
+        ["Not a tag field", "SEARCH_ATTR_BAD Not a tag field"].contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+}
+
+fn run_ft_tagvals_of_a_missing_index<C: redis::ConnectionLike>(con: &mut C) {
+    let error = con
+        .ft_tagvals::<_, _, Vec<String>>("missing_index", TAG_FIELD_NAME)
+        .unwrap_err();
+    assert_missing_index_error(error);
+}
+
+#[test]
+fn test_module_search_ft_tagvals_of_a_missing_index() {
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_tagvals_of_a_missing_index(&mut ctx.connection());
 }
 
 #[cfg(feature = "cluster")]
@@ -2381,5 +2913,208 @@ mod cluster {
         let ctx = setup_cluster_with_search_module();
         skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
         run_ft_suggestion_commands_on_a_key_of_another_type(&mut ctx.connection());
+    }
+
+    #[test]
+    fn test_module_search_ft_create_in_sync_cluster_pipeline() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+
+        redis::cluster::cluster_pipe()
+            .cmd("FT.CREATE")
+            .arg("pipeline_index")
+            .arg("ON")
+            .arg("HASH")
+            .arg("SCHEMA")
+            .arg("title")
+            .arg("TEXT")
+            .exec(&mut ctx.connection())
+            .unwrap();
+
+        primaries.assert_index_propagated("pipeline_index");
+    }
+
+    // Half the nodes are replicas, so the chance of a false negative is (1/2)^10, about 0.1%.
+    const SINGLE_WRITES: usize = 10;
+
+    fn ft_create(index_name: &str) -> redis::Cmd {
+        let mut cmd = redis::cmd("FT.CREATE");
+        cmd.arg(index_name)
+            .arg("ON")
+            .arg("HASH")
+            .arg("SCHEMA")
+            .arg("title")
+            .arg("TEXT");
+        cmd
+    }
+
+    #[test]
+    fn test_module_search_writes_skip_replicas_in_sync_cluster() {
+        let ctx = setup_cluster_with_replicas_and_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        wait_for_search_ready(&ctx);
+        let mut con = ctx.connection();
+
+        for i in 0..SINGLE_WRITES {
+            ft_create(&format!("index_{i}")).exec(&mut con).unwrap();
+        }
+
+        redis::cluster::cluster_pipe()
+            .add_command(ft_create("pipeline_index"))
+            .get("key")
+            .exec(&mut con)
+            .unwrap();
+    }
+
+    #[cfg(feature = "cluster-async")]
+    #[test_macros::async_test]
+    async fn test_module_search_writes_skip_replicas_in_async_cluster() {
+        let ctx = setup_cluster_with_replicas_and_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        wait_for_search_ready(&ctx);
+        let mut con = ctx.async_connection().await;
+
+        for i in 0..SINGLE_WRITES {
+            ft_create(&format!("index_{i}"))
+                .exec_async(&mut con)
+                .await
+                .unwrap();
+        }
+
+        // This `GET` reads from a replica, but `FT.CREATE` in the same pipeline must still reach a
+        // primary.
+        redis::pipe()
+            .add_command(ft_create("pipeline_index"))
+            .get("key")
+            .exec_async(&mut con)
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn test_module_search_ft_list() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        // Every primary has every index. The list must still name each index once.
+        run_ft_list(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_dropindex_keeps_the_documents() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_dropindex_keeps_the_documents(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_dropindex_deletes_the_documents() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_dropindex_deletes_the_documents(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_dropindex_rejects_delete_documents() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, VALKEY_SEARCH_ANY);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_dropindex_rejects_delete_documents(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_dropindex_of_a_missing_index() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        // Wait until Search is ready on every primary, so the error comes from a ready node.
+        PrimaryConnections::from_cluster(&ctx);
+        run_ft_dropindex_of_a_missing_index(&mut ctx.connection());
+    }
+
+    #[test]
+    fn test_module_search_ft_alias_commands() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_alias_commands(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_alter() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_alter(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_alter_of_a_missing_index() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        // Wait until Search is ready on every primary, so the error comes from a ready node.
+        PrimaryConnections::from_cluster(&ctx);
+        run_ft_alter_of_a_missing_index(&mut ctx.connection());
+    }
+
+    #[test]
+    fn test_module_search_ft_dict_commands() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        // Wait until Search is ready on every primary, so each command reaches a ready node.
+        PrimaryConnections::from_cluster(&ctx);
+        run_ft_dict_commands(&mut ctx.connection());
+    }
+
+    #[test]
+    fn test_module_search_ft_synonym_commands() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_synonym_commands(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_synonym_commands_of_a_missing_index() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        // Wait until Search is ready on every primary, so the error comes from a ready node.
+        PrimaryConnections::from_cluster(&ctx);
+        run_ft_synonym_commands_of_a_missing_index(&mut ctx.connection());
+    }
+
+    #[test]
+    fn test_module_search_ft_tagvals() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_tagvals(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_tagvals_of_a_missing_index() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        // Wait until Search is ready on every primary, so the error comes from a ready node.
+        PrimaryConnections::from_cluster(&ctx);
+        run_ft_tagvals_of_a_missing_index(&mut ctx.connection());
     }
 }

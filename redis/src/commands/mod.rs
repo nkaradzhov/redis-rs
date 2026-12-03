@@ -5,10 +5,11 @@ use crate::connection::{Connection, ConnectionLike, Msg, RedisConnectionInfo};
 use crate::pipeline::Pipeline;
 #[cfg(feature = "search")]
 use crate::search::{
-    AggregateOptions, AggregateReply, CreateOptions, CursorOptions, CursorReadOptions, CursorReply,
-    ExplainOptions, HybridOptions, HybridReply, HybridSearch, HybridVectorSearch, InfoReply,
-    ProfileOptions, ProfileReply, SearchOptions, SearchSchema, SpellCheckOptions, SpellCheckReply,
-    SugAddOptions, SugGetOptions,
+    AggregateOptions, AggregateReply, AlterOptions, CreateOptions, CursorOptions,
+    CursorReadOptions, CursorReply, DropIndexOptions, ExplainOptions, HybridOptions, HybridReply,
+    HybridSearch, HybridVectorSearch, InfoReply, ProfileOptions, ProfileReply, SearchOptions,
+    SearchSchema, SpellCheckOptions, SpellCheckReply, SugAddOptions, SugGetOptions,
+    SynUpdateOptions,
 };
 use crate::types::{
     ExistenceCheck, ExpireOption, Expiry, FieldExistenceCheck, FromRedisValue, IncrexResult,
@@ -3468,6 +3469,342 @@ implement_commands! {
     #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
     fn ft_suglen<K: ToSingleRedisArg>(key: K) -> (usize) {
         ready_cmd!("FT.SUGLEN", key).take()
+    }
+
+    /// Delete a search index. The documents stay, unless the options say to delete them.
+    ///
+    /// ```text
+    /// FT.DROPINDEX index [DD]
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::DropIndexOptions};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// // Delete the index and keep its documents.
+    /// let _: () = con.ft_dropindex("products", &DropIndexOptions::new())?;
+    ///
+    /// // Delete the index together with its documents.
+    /// let options = DropIndexOptions::new().delete_documents();
+    /// let _: () = con.ft_dropindex("orders", &options)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.dropindex)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_dropindex<K: ToSingleRedisArg>(index_name: K, options: &DropIndexOptions) -> (()) {
+        ready_cmd!("FT.DROPINDEX", index_name, options).take()
+    }
+
+    /// Get the names of all search indexes.
+    ///
+    /// ```text
+    /// FT._LIST
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let index_names: Vec<String> = con.ft_list()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft._list)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_list<>() -> (Vec<String>) {
+        ready_cmd!("FT._LIST").take()
+    }
+
+    /// Add an alias to a search index. Commands then accept the alias in place of the index name.
+    ///
+    /// ```text
+    /// FT.ALIASADD alias index
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let _: () = con.ft_aliasadd("current_products", "products_v1")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.aliasadd)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_aliasadd<A: ToSingleRedisArg, K: ToSingleRedisArg>(alias: A, index_name: K) -> (()) {
+        ready_cmd!("FT.ALIASADD", alias, index_name).take()
+    }
+
+    /// Point an alias at a search index. If the alias exists on another index, it moves.
+    ///
+    /// ```text
+    /// FT.ALIASUPDATE alias index
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let _: () = con.ft_aliasupdate("current_products", "products_v2")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.aliasupdate)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_aliasupdate<A: ToSingleRedisArg, K: ToSingleRedisArg>(alias: A, index_name: K) -> (()) {
+        ready_cmd!("FT.ALIASUPDATE", alias, index_name).take()
+    }
+
+    /// Remove an alias from its search index.
+    ///
+    /// ```text
+    /// FT.ALIASDEL alias
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let _: () = con.ft_aliasdel("current_products")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.aliasdel)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_aliasdel<A: ToSingleRedisArg>(alias: A) -> (()) {
+        ready_cmd!("FT.ALIASDEL", alias).take()
+    }
+
+    /// Add attributes to the schema of a search index.
+    ///
+    /// ```text
+    /// FT.ALTER index [SKIPINITIALSCAN] SCHEMA ADD field options [field options ...]
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, schema, search::{AlterOptions, SchemaNumericField}};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let new_attributes = schema! {
+    ///     "stock" => SchemaNumericField::new(),
+    /// };
+    /// let _: () = con.ft_alter("products", &AlterOptions::new(), &new_attributes)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.alter)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_alter<K: ToSingleRedisArg>(index_name: K, options: &AlterOptions, schema: &SearchSchema) -> (()) {
+        ready_cmd!("FT.ALTER", index_name, options, "SCHEMA", "ADD", schema).take()
+    }
+
+    /// Add terms to a dictionary, and return the number of terms that were new.
+    ///
+    /// ```text
+    /// FT.DICTADD dict term [term ...]
+    /// ```
+    ///
+    /// The server creates the dictionary if it does not exist.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let added: usize = con.ft_dictadd("brands", &["acme", "globex"])?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.dictadd)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_dictadd<D: ToSingleRedisArg, T: ToRedisArgs>(dict: D, terms: T) -> (usize) {
+        ready_cmd!("FT.DICTADD", dict, terms).take()
+    }
+
+    /// Delete terms from a dictionary, and return the number of terms that were deleted.
+    ///
+    /// ```text
+    /// FT.DICTDEL dict term [term ...]
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let deleted: usize = con.ft_dictdel("brands", "acme")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.dictdel)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_dictdel<D: ToSingleRedisArg, T: ToRedisArgs>(dict: D, terms: T) -> (usize) {
+        ready_cmd!("FT.DICTDEL", dict, terms).take()
+    }
+
+    /// Return all terms of a dictionary. The list is empty if the dictionary does not exist.
+    ///
+    /// ```text
+    /// FT.DICTDUMP dict
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let terms: Vec<String> = con.ft_dictdump("brands")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.dictdump)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_dictdump<D: ToSingleRedisArg>(dict: D) -> (Vec<String>) {
+        ready_cmd!("FT.DICTDUMP", dict).take()
+    }
+
+    /// Add terms to a synonym group of an index. A search for one term of a group also
+    /// finds the documents that hold another term of the group.
+    ///
+    /// ```text
+    /// FT.SYNUPDATE index synonym_group_id [SKIPINITIALSCAN] term [term ...]
+    /// ```
+    ///
+    /// The server creates the group if it does not exist.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::SynUpdateOptions};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let _: () = con.ft_synupdate(
+    ///     "products",
+    ///     "footwear",
+    ///     &SynUpdateOptions::new(),
+    ///     &["shoes", "sneakers", "trainers"],
+    /// )?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.synupdate)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_synupdate<K: ToSingleRedisArg, G: ToSingleRedisArg, T: ToRedisArgs>(index_name: K, synonym_group_id: G, options: &SynUpdateOptions, terms: T) -> (()) {
+        ready_cmd!("FT.SYNUPDATE", index_name, synonym_group_id, options, terms).take()
+    }
+
+    /// Return the synonym groups of an index, as a map from each term to the IDs of the
+    /// groups that hold it.
+    ///
+    /// ```text
+    /// FT.SYNDUMP index
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    /// use std::collections::HashMap;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let groups_of_term: HashMap<String, Vec<String>> = con.ft_syndump("products")?;
+    /// for (term, group_ids) in &groups_of_term {
+    ///     println!("{term}: {group_ids:?}");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.syndump)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_syndump<K: ToSingleRedisArg>(index_name: K) -> (std::collections::HashMap<String, Vec<String>>) {
+        ready_cmd!("FT.SYNDUMP", index_name).take()
+    }
+
+    /// Return the distinct values that the documents of an index hold in a tag field. The
+    /// values are in no fixed order.
+    ///
+    /// ```text
+    /// FT.TAGVALS index field_name
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let conditions: Vec<String> = con.ft_tagvals("products", "condition")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.tagvals)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_tagvals<K: ToSingleRedisArg, F: ToSingleRedisArg>(index_name: K, field_name: F) -> (Vec<String>) {
+        ready_cmd!("FT.TAGVALS", index_name, field_name).take()
     }
 
     // script commands

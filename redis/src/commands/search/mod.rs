@@ -5,8 +5,10 @@
 //! Documentation: <https://redis.io/docs/latest/develop/ai/search-and-query/>
 
 pub mod aggregate;
+mod alter;
 mod common;
 pub mod create;
+mod drop_index;
 mod explain;
 pub mod hybrid;
 pub mod info;
@@ -14,10 +16,13 @@ pub mod profile;
 pub mod query;
 pub mod spellcheck;
 mod suggestion;
+mod synonym;
 
 pub use aggregate::*;
+pub use alter::*;
 pub use common::SortOrder;
 pub use create::*;
+pub use drop_index::*;
 pub use explain::ExplainOptions;
 pub use hybrid::*;
 pub use info::*;
@@ -25,6 +30,7 @@ pub use profile::*;
 pub use query::*;
 pub use spellcheck::*;
 pub use suggestion::*;
+pub use synonym::*;
 
 #[cfg(test)]
 pub(crate) mod test_support {
