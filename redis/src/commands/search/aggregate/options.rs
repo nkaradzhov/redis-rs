@@ -5,7 +5,7 @@ use crate::search::SortOrder;
 use crate::search::common::QueryParams;
 use crate::{RedisWrite, ToRedisArgs, ToSingleRedisArg};
 
-fn write_counted<W: ?Sized + RedisWrite>(out: &mut W, keyword: &[u8], args: &[Vec<u8>]) {
+pub(crate) fn write_counted<W: ?Sized + RedisWrite>(out: &mut W, keyword: &[u8], args: &[Vec<u8>]) {
     out.write_arg(keyword);
     args.len().write_redis_args(out);
     for arg in args {
@@ -243,13 +243,41 @@ impl ToRedisArgs for AggregateSortBy {
     }
 }
 
+/// One step of the pipeline that transforms the rows of a query.
 #[derive(Clone, Debug)]
-enum Step {
+pub(crate) enum Step {
     GroupBy(AggregateGroupBy),
     Apply { expression: String, alias: String },
     SortBy(AggregateSortBy),
     Filter(String),
     Limit { offset: u64, count: u64 },
+}
+
+impl ToRedisArgs for Step {
+    fn write_redis_args<W>(&self, out: &mut W)
+    where
+        W: ?Sized + RedisWrite,
+    {
+        match self {
+            Self::GroupBy(group) => group.write_redis_args(out),
+            Self::Apply { expression, alias } => {
+                out.write_arg(b"APPLY");
+                expression.write_redis_args(out);
+                out.write_arg(b"AS");
+                alias.write_redis_args(out);
+            }
+            Self::SortBy(sort) => sort.write_redis_args(out),
+            Self::Filter(expression) => {
+                out.write_arg(b"FILTER");
+                expression.write_redis_args(out);
+            }
+            Self::Limit { offset, count } => {
+                out.write_arg(b"LIMIT");
+                offset.write_redis_args(out);
+                count.write_redis_args(out);
+            }
+        }
+    }
 }
 
 /// [Optional arguments](https://redis.io/docs/latest/commands/ft.aggregate/#optional-arguments) for the FT.AGGREGATE command.
@@ -387,25 +415,7 @@ impl ToRedisArgs for AggregateOptions {
         }
 
         for step in &self.steps {
-            match step {
-                Step::GroupBy(group) => group.write_redis_args(out),
-                Step::Apply { expression, alias } => {
-                    out.write_arg(b"APPLY");
-                    expression.write_redis_args(out);
-                    out.write_arg(b"AS");
-                    alias.write_redis_args(out);
-                }
-                Step::SortBy(sort) => sort.write_redis_args(out),
-                Step::Filter(expression) => {
-                    out.write_arg(b"FILTER");
-                    expression.write_redis_args(out);
-                }
-                Step::Limit { offset, count } => {
-                    out.write_arg(b"LIMIT");
-                    offset.write_redis_args(out);
-                    count.write_redis_args(out);
-                }
-            }
+            step.write_redis_args(out);
         }
 
         self.params.write_redis_args(out);

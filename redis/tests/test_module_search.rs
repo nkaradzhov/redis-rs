@@ -1801,6 +1801,104 @@ fn test_module_search_ft_profile_of_a_missing_index() {
     run_ft_profile_of_a_missing_index(&mut ctx.connection());
 }
 
+fn run_ft_hybrid<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+
+    let search = HybridSearch::new("shoes|boots");
+    let nearest = HybridVectorSearch::new(format!("@{VECTOR_FIELD_NAME}"), "$blob").knn(3);
+    let options = HybridOptions::new()
+        .combine(HybridCombine::rrf().yield_score_as("score"))
+        .load(&["@__key", "@title"])
+        .param("blob", vector([1.0, 0.0]));
+    let reply: HybridReply = con
+        .ft_hybrid(PRODUCTS_INDEX, &search, &nearest, &options)
+        .unwrap();
+
+    assert_eq!(reply.total_results, 3);
+    // product:1 is first in both searches. product:2 matches the text only as the second
+    // term, and its vector is the farthest. product:3 does not match the text.
+    let rows: Vec<_> = reply
+        .results
+        .iter()
+        .map(|row| (field(row, "__key"), field(row, "title")))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("product:1", "running shoes"),
+            ("product:2", "leather boots"),
+            ("product:3", "wool hat"),
+        ]
+        .map(|(key, title)| (key.to_owned(), title.to_owned()))
+    );
+    let scores: Vec<f64> = reply
+        .results
+        .iter()
+        .map(|row| redis::from_redis_value_ref(&row["score"]).unwrap())
+        .collect();
+    assert!(scores.is_sorted_by(|a, b| a >= b), "{scores:?}");
+}
+
+#[test]
+fn test_module_search_ft_hybrid() {
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_4, &[Module::Search]);
+    run_ft_hybrid(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_hybrid_with_a_syntax_error<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+
+    let error = con
+        .ft_hybrid::<_, HybridReply>(
+            PRODUCTS_INDEX,
+            &HybridSearch::new("@title:(shoes"),
+            &HybridVectorSearch::new(format!("@{VECTOR_FIELD_NAME}"), "$blob"),
+            &HybridOptions::new().param("blob", vector([1.0, 0.0])),
+        )
+        .unwrap_err();
+    assert_eq!(
+        server_error_message(error),
+        "SEARCH_SYNTAX Syntax error at offset 8 near shoes"
+    );
+}
+
+#[test]
+fn test_module_search_ft_hybrid_with_a_syntax_error() {
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_4, &[Module::Search]);
+    run_ft_hybrid_with_a_syntax_error(&mut ctx.connection(), |_| {});
+}
+
+#[test]
+fn test_module_search_ft_hybrid_on_a_server_without_the_command() {
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    if ctx.supports(REDIS_SEARCH_8_4) {
+        return;
+    }
+
+    let error = ctx
+        .connection()
+        .ft_hybrid::<_, HybridReply>(
+            PRODUCTS_INDEX,
+            &HybridSearch::new("shoes"),
+            &HybridVectorSearch::new("@embedding", "$blob"),
+            &HybridOptions::new(),
+        )
+        .unwrap_err();
+    assert_eq!(
+        server_error_message(error),
+        "ERR unknown command 'FT.HYBRID', with args beginning with: \
+         'products' 'SEARCH' 'shoes' 'VSIM' '@embedding' '$blob' "
+    );
+}
+
 #[cfg(feature = "cluster")]
 mod cluster {
     use super::*;
@@ -2060,5 +2158,21 @@ mod cluster {
         let ctx = setup_cluster_with_search_module();
         skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
         run_ft_profile_of_a_missing_index(&mut ctx.connection());
+    }
+
+    #[test]
+    fn test_module_search_ft_hybrid() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_4);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_hybrid(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_hybrid_with_a_syntax_error() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_4);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_hybrid_with_a_syntax_error(&mut ctx.connection(), sync_primaries(&mut primaries));
     }
 }

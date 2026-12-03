@@ -842,6 +842,7 @@ fn base_routing(cmd: &[u8]) -> RouteBy {
         | b"FT.CREATE"
         | b"FT.EXPLAIN"
         | b"FT.EXPLAINCLI"
+        | b"FT.HYBRID"
         | b"FT.INFO"
         | b"FT.PROFILE"
         | b"FT.SEARCH"
@@ -1471,6 +1472,23 @@ mod tests_routing {
         // The index name is not a key, so FT.SEARCH must not be routed by its first argument.
         assert_eq!(
             RoutingInfo::for_routable(cmd("FT.SEARCH").arg("idx").arg("*")),
+            Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
+        );
+    }
+
+    #[test]
+    fn test_ft_hybrid_is_routed_as_a_keyless_command() {
+        // The index name is not a key, so FT.HYBRID must not be routed by its first argument.
+        assert_eq!(
+            RoutingInfo::for_routable(
+                cmd("FT.HYBRID")
+                    .arg("idx")
+                    .arg("SEARCH")
+                    .arg("*")
+                    .arg("VSIM")
+                    .arg("@embedding")
+                    .arg("$vector")
+            ),
             Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
         );
     }
