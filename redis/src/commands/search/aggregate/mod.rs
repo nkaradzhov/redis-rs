@@ -4,6 +4,10 @@
 //! group, sort, filter and transform the rows. [`AggregateReply`] parses the reply of both RESP2
 //! and RESP3 into the same values.
 //!
+//! A large result can be read in pages through a cursor: start it with
+//! `ft_aggregate_with_cursor` and [`CursorOptions`], and read each next [`CursorReply`] with
+//! `ft_cursor_read`.
+//!
 //! # Example
 //!
 //! ```rust,no_run
@@ -25,8 +29,10 @@
 //! # }
 //! ```
 
+mod cursor;
 mod options;
 mod reply;
 
+pub use cursor::*;
 pub use options::*;
 pub use reply::*;

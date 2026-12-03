@@ -1,0 +1,22 @@
+*2
+    %5
+        +attributes
+        *0
+        +format
+        +STRING
+        +results
+        *1
+            %2
+                +extra_attributes
+                %1
+                    $5
+                    price
+                    $3
+                    120
+                +values
+                *0
+        +total_results
+        :0
+        +warning
+        *0
+    :0

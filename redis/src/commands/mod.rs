@@ -5,7 +5,8 @@ use crate::connection::{Connection, ConnectionLike, Msg, RedisConnectionInfo};
 use crate::pipeline::Pipeline;
 #[cfg(feature = "search")]
 use crate::search::{
-    AggregateOptions, AggregateReply, CreateOptions, InfoReply, SearchOptions, SearchSchema,
+    AggregateOptions, AggregateReply, CreateOptions, CursorOptions, CursorReadOptions, CursorReply,
+    InfoReply, SearchOptions, SearchSchema,
 };
 use crate::types::{
     ExistenceCheck, ExpireOption, Expiry, FieldExistenceCheck, FromRedisValue, IncrexResult,
@@ -3009,6 +3010,111 @@ implement_commands! {
     #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
     fn ft_aggregate<K: ToSingleRedisArg, Q: ToSingleRedisArg>(index_name: K, query: Q, options: &AggregateOptions) -> (AggregateReply) {
         ready_cmd!("FT.AGGREGATE", index_name, query, options).take()
+    }
+
+    /// Run an aggregation, and return its rows in pages through a cursor.
+    ///
+    /// ```text
+    /// FT.AGGREGATE index query [options] WITHCURSOR [COUNT read_size] [MAXIDLE idle_time]
+    /// ```
+    ///
+    /// The reply holds the first page. Read the next pages with
+    /// [`ft_cursor_read`](Self::ft_cursor_read), until the cursor ID of a page is 0.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::{AggregateOptions, CursorOptions, CursorReadOptions}};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let options = AggregateOptions::new().load("@price");
+    /// let cursor = CursorOptions::new().count(100);
+    /// let mut page = con.ft_aggregate_with_cursor("products", "*", &options, &cursor)?;
+    /// let mut rows = page.results.rows;
+    /// while page.cursor_id != 0 {
+    ///     page = con.ft_cursor_read("products", page.cursor_id, &CursorReadOptions::new())?;
+    ///     rows.extend(page.results.rows);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.aggregate)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_aggregate_with_cursor<K: ToSingleRedisArg, Q: ToSingleRedisArg>(index_name: K, query: Q, options: &AggregateOptions, cursor: &CursorOptions) -> (CursorReply) {
+        ready_cmd!("FT.AGGREGATE", index_name, query, options, cursor).take()
+    }
+
+    /// Read the next page of rows from a cursor.
+    ///
+    /// ```text
+    /// FT.CURSOR READ index cursor_id [COUNT read_size]
+    /// ```
+    ///
+    /// The cursor has no more rows when the cursor ID of the reply is 0.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::{AggregateOptions, CursorOptions, CursorReadOptions}};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let mut page = con.ft_aggregate_with_cursor(
+    ///     "products",
+    ///     "*",
+    ///     &AggregateOptions::new(),
+    ///     &CursorOptions::new(),
+    /// )?;
+    /// while page.cursor_id != 0 {
+    ///     page = con.ft_cursor_read("products", page.cursor_id, &CursorReadOptions::new())?;
+    ///     println!("{} more rows", page.results.rows.len());
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.cursor-read)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_cursor_read<K: ToSingleRedisArg>(index_name: K, cursor_id: u64, options: &CursorReadOptions) -> (CursorReply) {
+        ready_cmd!("FT.CURSOR", "READ", index_name, cursor_id, options).take()
+    }
+
+    /// Delete a cursor before it has returned all its rows.
+    ///
+    /// ```text
+    /// FT.CURSOR DEL index cursor_id
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::{AggregateOptions, CursorOptions}};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let page = con.ft_aggregate_with_cursor(
+    ///     "products",
+    ///     "*",
+    ///     &AggregateOptions::new(),
+    ///     &CursorOptions::new(),
+    /// )?;
+    /// let _: () = con.ft_cursor_del("products", page.cursor_id)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.cursor-del)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_cursor_del<K: ToSingleRedisArg>(index_name: K, cursor_id: u64) -> (()) {
+        ready_cmd!("FT.CURSOR", "DEL", index_name, cursor_id).take()
     }
 
     // script commands

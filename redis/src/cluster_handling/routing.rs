@@ -688,6 +688,7 @@ enum RouteBy {
     AllPrimaries,
     FirstKey,
     MultiShard(MultiSlotArgPattern),
+    FirstArgIfCursor,
     Random,
     SecondArg,
     SecondArgAfterKeyCount,
@@ -788,7 +789,13 @@ fn base_routing(cmd: &[u8]) -> RouteBy {
         | b"OBJECT FREQ"
         | b"OBJECT IDLETIME"
         | b"OBJECT REFCOUNT"
-        | b"JSON.DEBUG" => RouteBy::SecondArg,
+        | b"JSON.DEBUG"
+        // A cursor lives on the node that created it. The index name is not a key, but its slot
+        // sends every command of one cursor to the same node.
+        | b"FT.CURSOR READ"
+        | b"FT.CURSOR DEL" => RouteBy::SecondArg,
+
+        b"FT.AGGREGATE" => RouteBy::FirstArgIfCursor,
 
         b"MIGRATE" => RouteBy::ThirdArg,
 
@@ -832,7 +839,6 @@ fn base_routing(cmd: &[u8]) -> RouteBy {
         | b"COMMAND"
         | b"CONFIG GET"
         | b"ECHO"
-        | b"FT.AGGREGATE"
         | b"FT.CREATE"
         | b"FT.INFO"
         | b"FT.SEARCH"
@@ -900,6 +906,15 @@ impl RoutingInfo {
 
             RouteBy::SecondArg => r.arg_idx(2).map(|key| Self::for_key(cmd, key)),
 
+            RouteBy::FirstArgIfCursor => match (r.position(b"WITHCURSOR"), r.arg_idx(1)) {
+                // The command is read-only, but only the primary of the slot gets the cursor's
+                // later reads, so it must create the cursor.
+                (Some(_), Some(index_name)) => Some(Self::SingleNode(
+                    SingleNodeRoutingInfo::SpecificNode(get_route(false, index_name)),
+                )),
+                _ => Some(Self::SingleNode(SingleNodeRoutingInfo::Random)),
+            },
+
             RouteBy::ThirdArg => r.arg_idx(3).map(|key| Self::for_key(cmd, key)),
 
             RouteBy::SecondArgAfterKeyCount => {
@@ -958,7 +973,7 @@ pub(crate) trait Routable {
         let mut primary_command = match primary_command.as_slice() {
             b"XGROUP" | b"OBJECT" | b"SLOWLOG" | b"FUNCTION" | b"MODULE" | b"COMMAND"
             | b"PUBSUB" | b"CONFIG" | b"MEMORY" | b"XINFO" | b"CLIENT" | b"ACL" | b"SCRIPT"
-            | b"CLUSTER" | b"LATENCY" => primary_command,
+            | b"CLUSTER" | b"LATENCY" | b"FT.CURSOR" => primary_command,
             _ => {
                 return Some(primary_command);
             }
@@ -1393,6 +1408,49 @@ mod tests_routing {
         assert_eq!(
             RoutingInfo::for_routable(cmd("FT.INFO").arg("idx")),
             Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
+        );
+    }
+
+    #[test]
+    fn test_ft_cursor_commands_are_routed_to_the_primary_of_the_index_name() {
+        let primary = RoutingInfo::SingleNode(SingleNodeRoutingInfo::SpecificNode(
+            Route::with_key(b"idx", SlotAddr::Master),
+        ));
+        // A replica does not have the cursor, so these must never become replica reads.
+        assert_eq!(
+            RoutingInfo::for_routable(cmd("FT.CURSOR").arg("READ").arg("idx").arg(42)),
+            Some(primary.clone())
+        );
+        assert_eq!(
+            RoutingInfo::for_routable(cmd("FT.CURSOR").arg("DEL").arg("idx").arg(42)),
+            Some(primary.clone())
+        );
+        assert_eq!(
+            RoutingInfo::for_routable(cmd("FT.AGGREGATE").arg("idx").arg("*").arg("withcursor")),
+            Some(primary)
+        );
+    }
+
+    #[cfg(feature = "search")]
+    #[test]
+    fn test_ft_aggregate_command_builders_are_routed_by_their_cursor() {
+        use crate::Cmd;
+        use crate::search::{AggregateOptions, CursorOptions};
+
+        assert_eq!(
+            RoutingInfo::for_routable(&Cmd::ft_aggregate("idx", "*", &AggregateOptions::new())),
+            Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
+        );
+        assert_eq!(
+            RoutingInfo::for_routable(&Cmd::ft_aggregate_with_cursor(
+                "idx",
+                "*",
+                &AggregateOptions::new(),
+                &CursorOptions::new()
+            )),
+            Some(RoutingInfo::SingleNode(
+                SingleNodeRoutingInfo::SpecificNode(Route::with_key(b"idx", SlotAddr::Master))
+            ))
         );
     }
 

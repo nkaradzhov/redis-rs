@@ -1555,6 +1555,76 @@ fn test_module_search_ft_aggregate_of_a_missing_index() {
     run_ft_aggregate_of_a_missing_index(&mut ctx.connection());
 }
 
+// FT.AGGREGATE ... WITHCURSOR, FT.CURSOR READ and FT.CURSOR DEL
+
+fn open_price_cursor<C: redis::ConnectionLike>(con: &mut C) -> CursorReply {
+    let options = AggregateOptions::new().load(format!("@{NUMERIC_FIELD_NAME}"));
+    con.ft_aggregate_with_cursor(
+        PRODUCTS_INDEX,
+        ALL_PRODUCTS_QUERY,
+        &options,
+        &CursorOptions::new().count(1),
+    )
+    .unwrap()
+}
+
+fn run_ft_cursor_read_to_the_end<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+
+    let mut page = open_price_cursor(con);
+    let mut rows = page.results.rows;
+    while page.cursor_id != 0 {
+        page = con
+            .ft_cursor_read(PRODUCTS_INDEX, page.cursor_id, &CursorReadOptions::new())
+            .unwrap();
+        rows.extend(page.results.rows);
+    }
+    let mut prices: Vec<u64> = rows
+        .iter()
+        .map(|row| redis::from_redis_value_ref(&row[NUMERIC_FIELD_NAME]).unwrap())
+        .collect();
+    prices.sort();
+    assert_eq!(prices, vec![25, 80, 120]);
+}
+
+#[test]
+fn test_module_search_ft_cursor_read_to_the_end() {
+    // The valkey-search version under test has no cursors, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_cursor_read_to_the_end(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_cursor_del<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+
+    let cursor_id = open_price_cursor(con).cursor_id;
+    assert_ne!(cursor_id, 0);
+    assert_eq!(con.ft_cursor_del(PRODUCTS_INDEX, cursor_id), Ok(()));
+
+    let error = con
+        .ft_cursor_read::<_, CursorReply>(PRODUCTS_INDEX, cursor_id, &CursorReadOptions::new())
+        .unwrap_err();
+    assert_eq!(
+        server_error_message(error),
+        format!("Cursor not found, id: {cursor_id}")
+    );
+}
+
+#[test]
+fn test_module_search_ft_cursor_del() {
+    // The valkey-search version under test has no cursors, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_cursor_del(&mut ctx.connection(), |_| {});
+}
+
 #[cfg(feature = "cluster")]
 mod cluster {
     use super::*;
@@ -1759,5 +1829,21 @@ mod cluster {
         // Wait until Search is ready on every primary, so the error comes from a ready node.
         PrimaryConnections::from_cluster(&ctx);
         run_ft_aggregate_of_a_missing_index(&mut ctx.connection());
+    }
+
+    #[test]
+    fn test_module_search_ft_cursor_read_to_the_end() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_cursor_read_to_the_end(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_cursor_del() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_cursor_del(&mut ctx.connection(), sync_primaries(&mut primaries));
     }
 }
