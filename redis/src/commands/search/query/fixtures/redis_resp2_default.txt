@@ -1,0 +1,47 @@
+*7
+    :3
+    $9
+    product:1
+    *6
+        $5
+        title
+        $13
+        running shoes
+        $8
+        category
+        $5
+        shoes
+        $5
+        price
+        $2
+        80
+    $9
+    product:2
+    *6
+        $5
+        title
+        $13
+        leather boots
+        $8
+        category
+        $5
+        shoes
+        $5
+        price
+        $3
+        120
+    $9
+    product:3
+    *6
+        $5
+        title
+        $8
+        wool hat
+        $8
+        category
+        $4
+        hats
+        $5
+        price
+        $2
+        25

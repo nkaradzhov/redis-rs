@@ -22,6 +22,7 @@
 //! ```
 
 use crate::errors::ParsingError;
+use crate::search::common::Entries;
 use crate::types::{FromRedisValue, Value, from_redis_value};
 use std::collections::HashMap;
 
@@ -225,40 +226,6 @@ pub struct FieldStatistics {
     pub other: HashMap<String, Value>,
 }
 
-/// The entries of a reply, keyed by name, from a RESP3 map or a RESP2 flat array.
-struct Entries {
-    reply: &'static str,
-    entries: HashMap<String, Value>,
-}
-
-impl Entries {
-    fn new(reply: &'static str, value: Value) -> Result<Self, ParsingError> {
-        let entries = from_redis_value(value)
-            .map_err(|err| ParsingError::from(format!("{reply}: {}", err.description)))?;
-        Ok(Self { reply, entries })
-    }
-
-    fn optional<T: FromRedisValue>(&mut self, name: &str) -> Result<Option<T>, ParsingError> {
-        self.entries
-            .remove(name)
-            .map(|value| {
-                from_redis_value(value).map_err(|err| {
-                    ParsingError::from(format!("{} `{name}`: {}", self.reply, err.description))
-                })
-            })
-            .transpose()
-    }
-
-    fn required<T: FromRedisValue>(&mut self, name: &str) -> Result<T, ParsingError> {
-        self.optional(name)?
-            .ok_or_else(|| ParsingError::from(format!("{} has no `{name}` entry", self.reply)))
-    }
-
-    fn into_other(self) -> HashMap<String, Value> {
-        self.entries
-    }
-}
-
 impl FromRedisValue for InfoReply {
     fn from_redis_value(v: Value) -> Result<Self, ParsingError> {
         let mut entries = Entries::new("FT.INFO reply", v)?;
@@ -429,16 +396,7 @@ impl FromRedisValue for FieldStatistics {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse_redis_value;
-
-    /// Parses a fixture that holds one RESP token on each line, indented to show the nesting.
-    fn parse_fixture(fixture: &str) -> Value {
-        let resp: String = fixture
-            .lines()
-            .map(|line| format!("{}\r\n", line.trim_start()))
-            .collect();
-        parse_redis_value(resp.as_bytes()).unwrap()
-    }
+    use crate::search::test_support::parse_fixture;
 
     fn redis_resp2() -> InfoReply {
         InfoReply::from_redis_value(parse_fixture(include_str!("fixtures/redis_resp2.txt")))

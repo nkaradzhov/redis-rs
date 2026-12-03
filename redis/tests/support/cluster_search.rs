@@ -224,6 +224,13 @@ impl PrimaryConnections {
         }
     }
 
+    /// Runs `f` on the direct connection to each primary.
+    pub fn for_each(&mut self, mut f: impl FnMut(&mut redis::Connection)) {
+        for (_, connection) in &mut self.connections {
+            f(connection);
+        }
+    }
+
     /// Poll each primary directly with `FT._LIST` until it reports `index_name`.
     /// The Search module propagates a successful `FT.CREATE` to peer primaries.
     /// A successful `FT.CREATE` only confirms that the command was accepted by the originating primary.

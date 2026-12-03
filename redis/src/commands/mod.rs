@@ -4,7 +4,7 @@ use crate::cmd::{Cmd, Iter, cmd};
 use crate::connection::{Connection, ConnectionLike, Msg, RedisConnectionInfo};
 use crate::pipeline::Pipeline;
 #[cfg(feature = "search")]
-use crate::search::{CreateOptions, InfoReply, SearchSchema};
+use crate::search::{CreateOptions, InfoReply, SearchOptions, SearchSchema};
 use crate::types::{
     ExistenceCheck, ExpireOption, Expiry, FieldExistenceCheck, FromRedisValue, IncrexResult,
     IntegerReplyOrNoOp, NumericBehavior, RedisResult, RedisWrite, SetExpiry, ToRedisArgs,
@@ -2915,6 +2915,63 @@ implement_commands! {
     #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
     fn ft_info<K: ToSingleRedisArg>(index_name: K) -> (InfoReply) {
         ready_cmd!("FT.INFO", index_name).take()
+    }
+
+    /// Search an index with a query, and return the matching documents.
+    ///
+    /// ```text
+    /// FT.SEARCH index query [options]
+    /// ```
+    ///
+    /// The options decide the layout of the rows in the reply. Read the reply as a
+    /// [`SearchReply`](crate::search::SearchReply) with the row type that matches the options.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::{ScoredSearchDocument, SearchOptions, SearchReply}};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let reply: SearchReply = con.ft_search("products", "@title:shoes", &SearchOptions::new())?;
+    /// println!("{} documents match", reply.total_results);
+    ///
+    /// let options = SearchOptions::new().with_scores();
+    /// let scored: SearchReply<ScoredSearchDocument> =
+    ///     con.ft_search("products", "@title:shoes", &options)?;
+    /// for document in &scored.results {
+    ///     println!("{} scored {}", document.id, document.score);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// A vector query takes the vector as a parameter:
+    ///
+    /// ```rust,no_run
+    /// use redis::{AsyncCommands, search::{SearchOptions, SearchReply}};
+    ///
+    /// # async fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_multiplexed_async_connection().await?;
+    /// let vector: Vec<u8> = [0.1f32, 0.2, 0.3]
+    ///     .iter()
+    ///     .flat_map(|component| component.to_le_bytes())
+    ///     .collect();
+    /// let options = SearchOptions::new().param("blob", vector).dialect(2);
+    /// let nearest: SearchReply = con
+    ///     .ft_search("products", "*=>[KNN 3 @embedding $blob]", &options)
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.search)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_search<K: ToSingleRedisArg, Q: ToSingleRedisArg>(index_name: K, query: Q, options: &SearchOptions) -> Generic {
+        ready_cmd!("FT.SEARCH", index_name, query, options).take()
     }
 
     // script commands

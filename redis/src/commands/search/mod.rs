@@ -4,8 +4,27 @@
 //!
 //! Documentation: <https://redis.io/docs/latest/develop/ai/search-and-query/>
 
+mod common;
 pub mod create;
 pub mod info;
+pub mod query;
 
+pub use common::SortOrder;
 pub use create::*;
 pub use info::*;
+pub use query::*;
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use crate::Value;
+    use crate::parse_redis_value;
+
+    /// Parses a fixture that holds one RESP token on each line, indented to show the nesting.
+    pub(crate) fn parse_fixture(fixture: &str) -> Value {
+        let resp: String = fixture
+            .lines()
+            .map(|line| format!("{}\r\n", line.trim_start()))
+            .collect();
+        parse_redis_value(resp.as_bytes()).unwrap()
+    }
+}

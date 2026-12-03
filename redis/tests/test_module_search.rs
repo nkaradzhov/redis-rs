@@ -255,33 +255,12 @@ fn test_module_search_ft_create_create_options() {
     );
 }
 
-/// Returns the ids of the documents `FT.SEARCH <index> *` finds, under RESP2 or RESP3.
+/// Returns the ids of all documents in the index, sorted.
 fn search_all_ids(con: &mut redis::Connection, index_name: &str) -> Vec<String> {
-    let reply: redis::Value = redis::cmd("FT.SEARCH")
-        .arg(index_name)
-        .arg("*")
-        .arg("NOCONTENT")
-        .query(con)
+    let reply: SearchReply<SearchDocumentId> = con
+        .ft_search(index_name, "*", &SearchOptions::new().no_content())
         .unwrap();
-    let mut ids: Vec<String> = match reply {
-        // RESP2: [total, id, id, ...]
-        redis::Value::Array(items) => items
-            .into_iter()
-            .skip(1)
-            .map(|id| redis::from_redis_value(id).unwrap())
-            .collect(),
-        // RESP3: {total_results, results: [{id, ...}, ...], ...}
-        reply @ redis::Value::Map(_) => {
-            let mut reply: HashMap<String, redis::Value> = redis::from_redis_value(reply).unwrap();
-            let results: Vec<HashMap<String, redis::Value>> =
-                redis::from_redis_value(reply.remove("results").unwrap()).unwrap();
-            results
-                .into_iter()
-                .map(|mut result| redis::from_redis_value(result.remove("id").unwrap()).unwrap())
-                .collect()
-        }
-        other => panic!("unexpected FT.SEARCH reply: {other:?}"),
-    };
+    let mut ids: Vec<String> = reply.results.into_iter().map(|row| row.id).collect();
     ids.sort();
     ids
 }
@@ -1142,14 +1121,19 @@ fn test_module_search_ft_info() {
     run_ft_info(&mut ctx.connection(), is_valkey, |_| {});
 }
 
-fn run_ft_info_of_a_missing_index<C: redis::ConnectionLike>(con: &mut C) {
-    let error = con.ft_info::<_, InfoReply>("missing_index").unwrap_err();
+/// Returns the code and the details of a server error as one string, as the server sent them.
+fn server_error_message(error: redis::RedisError) -> String {
     let server_error = redis::ServerError::try_from(error).unwrap();
-    let message = format!(
+    format!(
         "{} {}",
         server_error.code(),
         server_error.details().unwrap_or_default()
-    );
+    )
+}
+
+fn run_ft_info_of_a_missing_index<C: redis::ConnectionLike>(con: &mut C) {
+    let error = con.ft_info::<_, InfoReply>("missing_index").unwrap_err();
+    let message = server_error_message(error);
     // Each server, and older Redis versions, word the error differently.
     assert!(
         [
@@ -1169,6 +1153,329 @@ fn test_module_search_ft_info_of_a_missing_index() {
         &[Module::Search]
     );
     run_ft_info_of_a_missing_index(&mut ctx.connection());
+}
+
+// FT.SEARCH
+
+static PRODUCTS_INDEX: &str = "products";
+/// Matches every document of the products index. valkey-search has no `*` query.
+static ALL_PRODUCTS_QUERY: &str = "@price:[0 +inf]";
+
+fn wait_until_indexed<C: redis::ConnectionLike>(con: &mut C, index_name: &str) {
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20);
+
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    loop {
+        let info: InfoReply = con.ft_info(index_name).unwrap();
+        // valkey-search reports the scan of the existing keys under its own name.
+        let backfill_done = info
+            .other
+            .get("backfill_in_progress")
+            .is_some_and(|value| redis::from_redis_value_ref::<u64>(value) == Ok(0));
+        if info.percent_indexed == Some(1.0) || info.indexing == Some(0) || backfill_done {
+            return;
+        }
+        if std::time::Instant::now() >= deadline {
+            panic!("index {index_name:?} never finished indexing within {TIMEOUT:?}: {info:?}");
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+fn vector(components: [f32; 2]) -> Vec<u8> {
+    components
+        .iter()
+        .flat_map(|component| component.to_le_bytes())
+        .collect()
+}
+
+/// Creates the products index and adds three documents to it.
+///
+/// `sync` runs after the index is created and again after the documents are added. A cluster
+/// test uses it to wait on every primary.
+fn create_products_index<C, F>(con: &mut C, mut sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    let options = CreateOptions::new()
+        .on(IndexDataType::Hash)
+        .prefix("product:");
+    let schema = schema! {
+        TEXT_FIELD_NAME => SchemaTextField::new(),
+        TAG_FIELD_NAME => SchemaTagField::new(),
+        NUMERIC_FIELD_NAME => SchemaNumericField::new(),
+        VECTOR_FIELD_NAME => VectorField::flat(VectorType::Float32, 2, DistanceMetric::L2).build(),
+    };
+    assert_eq!(
+        con.ft_create(PRODUCTS_INDEX, &options, &schema),
+        Ok("OK".to_string())
+    );
+    sync(PRODUCTS_INDEX);
+
+    for (key, title, condition, price, embedding) in [
+        ("product:1", "running shoes", "new", "80", [1.0, 0.0]),
+        ("product:2", "leather boots", "used", "120", [3.0, 0.0]),
+        ("product:3", "wool hat", "new", "25", [0.0, 0.0]),
+    ] {
+        let fields = [
+            (TEXT_FIELD_NAME, title.as_bytes().to_vec()),
+            (TAG_FIELD_NAME, condition.as_bytes().to_vec()),
+            (NUMERIC_FIELD_NAME, price.as_bytes().to_vec()),
+            (VECTOR_FIELD_NAME, vector(embedding)),
+        ];
+        assert_eq!(con.hset_multiple(key, &fields), Ok(()));
+    }
+    sync(PRODUCTS_INDEX);
+    wait_until_indexed(con, PRODUCTS_INDEX);
+}
+
+fn field(fields: &HashMap<String, redis::Value>, name: &str) -> String {
+    redis::from_redis_value_ref(&fields[name]).unwrap()
+}
+
+fn run_ft_search_without_options<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+
+    let mut reply: SearchReply = con
+        .ft_search(PRODUCTS_INDEX, ALL_PRODUCTS_QUERY, &SearchOptions::new())
+        .unwrap();
+    assert_eq!(reply.total_results, 3);
+    reply.results.sort_by(|a, b| a.id.cmp(&b.id));
+    let rows: Vec<(&str, String, String, String)> = reply
+        .results
+        .iter()
+        .map(|row| {
+            (
+                row.id.as_str(),
+                field(&row.fields, TEXT_FIELD_NAME),
+                field(&row.fields, TAG_FIELD_NAME),
+                field(&row.fields, NUMERIC_FIELD_NAME),
+            )
+        })
+        .collect();
+    let row = |id, title: &str, condition: &str, price: &str| {
+        (
+            id,
+            title.to_string(),
+            condition.to_string(),
+            price.to_string(),
+        )
+    };
+    assert_eq!(
+        rows,
+        vec![
+            row("product:1", "running shoes", "new", "80"),
+            row("product:2", "leather boots", "used", "120"),
+            row("product:3", "wool hat", "new", "25"),
+        ]
+    );
+}
+
+#[test]
+fn test_module_search_ft_search_without_options() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    run_ft_search_without_options(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_search_with_return_sort_and_limit<C, F>(con: &mut C, is_valkey: bool, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+
+    let mut options = SearchOptions::new()
+        .return_fields(&[TEXT_FIELD_NAME, NUMERIC_FIELD_NAME])
+        .limit(0, 2);
+    // valkey-search accepts SORTBY but does not sort by it.
+    if !is_valkey {
+        options = options.sort_by(NUMERIC_FIELD_NAME, SortOrder::Descending);
+    }
+    let reply: SearchReply = con
+        .ft_search(PRODUCTS_INDEX, ALL_PRODUCTS_QUERY, &options)
+        .unwrap();
+    assert_eq!(reply.total_results, 3);
+    assert_eq!(reply.results.len(), 2);
+    for row in &reply.results {
+        let mut names: Vec<&str> = row.fields.keys().map(String::as_str).collect();
+        names.sort();
+        assert_eq!(names, vec![NUMERIC_FIELD_NAME, TEXT_FIELD_NAME]);
+    }
+    if !is_valkey {
+        let rows: Vec<(&str, String)> = reply
+            .results
+            .iter()
+            .map(|row| (row.id.as_str(), field(&row.fields, TEXT_FIELD_NAME)))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("product:2", "leather boots".to_string()),
+                ("product:1", "running shoes".to_string()),
+            ]
+        );
+    }
+}
+
+#[test]
+fn test_module_search_ft_search_with_return_sort_and_limit() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    let is_valkey = ctx.supports(VALKEY_SEARCH_ANY);
+    run_ft_search_with_return_sort_and_limit(&mut ctx.connection(), is_valkey, |_| {});
+}
+
+fn run_ft_search_knn_with_a_vector_parameter<C, F>(con: &mut C, is_valkey: bool, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+
+    let mut options = SearchOptions::new()
+        .return_fields("distance")
+        .param("blob", vector([0.0, 0.0]))
+        .dialect(2);
+    // valkey-search returns the nearest documents first and cannot sort by the distance.
+    // Redis needs SORTBY to do so.
+    if !is_valkey {
+        options = options.sort_by("distance", SortOrder::Ascending);
+    }
+    let query = format!("*=>[KNN 3 @{VECTOR_FIELD_NAME} $blob AS distance]");
+    let reply: SearchReply = con.ft_search(PRODUCTS_INDEX, query, &options).unwrap();
+    assert_eq!(reply.total_results, 3);
+    let rows: Vec<(&str, f64)> = reply
+        .results
+        .iter()
+        .map(|row| {
+            let distance = redis::from_redis_value_ref(&row.fields["distance"]).unwrap();
+            (row.id.as_str(), distance)
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![("product:3", 0.0), ("product:1", 1.0), ("product:2", 9.0)]
+    );
+}
+
+#[test]
+fn test_module_search_ft_search_knn_with_a_vector_parameter() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    let is_valkey = ctx.supports(VALKEY_SEARCH_ANY);
+    run_ft_search_knn_with_a_vector_parameter(&mut ctx.connection(), is_valkey, |_| {});
+}
+
+fn run_ft_search_with_a_syntax_error<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+
+    let error = con
+        .ft_search::<_, _, SearchReply>(PRODUCTS_INDEX, "@title:(shoes", &SearchOptions::new())
+        .unwrap_err();
+    let message = server_error_message(error);
+    // Each server, and older Redis versions, word the error differently.
+    assert!(
+        [
+            "Syntax error at offset 8 near shoes",
+            "SEARCH_SYNTAX Syntax error at offset 8 near shoes",
+            "Invalid filter expression: `@title:(shoes`. Invalid Query Syntax",
+        ]
+        .contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn test_module_search_ft_search_with_a_syntax_error() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    run_ft_search_with_a_syntax_error(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_search_of_a_missing_index<C: redis::ConnectionLike>(con: &mut C) {
+    let error = con
+        .ft_search::<_, _, SearchReply>("missing_index", "shoes", &SearchOptions::new())
+        .unwrap_err();
+    let message = server_error_message(error);
+    // Each server, and older Redis versions, word the error differently.
+    assert!(
+        [
+            "No such index missing_index",
+            "SEARCH_INDEX_NOT_FOUND Index not found: missing_index",
+            "Index with name 'missing_index' not found in database 0",
+        ]
+        .contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn test_module_search_ft_search_of_a_missing_index() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    run_ft_search_of_a_missing_index(&mut ctx.connection());
+}
+
+fn run_ft_search_with_scores<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+    let options = SearchOptions::new().with_scores();
+
+    let reply: SearchReply<ScoredSearchDocument> = con
+        .ft_search(PRODUCTS_INDEX, "@title:shoes", &options)
+        .unwrap();
+    assert_eq!(reply.total_results, 1);
+    assert_eq!(reply.results[0].id, "product:1");
+    assert!(reply.results[0].score > 0.0);
+    assert_eq!(
+        field(&reply.results[0].fields, TEXT_FIELD_NAME),
+        "running shoes"
+    );
+
+    // The default row type does not match a reply with scores.
+    let error = con
+        .ft_search::<_, _, SearchReply>(PRODUCTS_INDEX, "@title:shoes", &options)
+        .unwrap_err();
+    assert_eq!(error.kind(), redis::ErrorKind::Parse);
+    // RESP2 sends the score where the row type expects the fields, and the error quotes the
+    // score. RESP3 names the score.
+    let detail = error.detail().unwrap();
+    assert!(
+        detail.starts_with("FT.SEARCH result `fields`: \"Response type not map compatible\"")
+            || detail == "FT.SEARCH result has a `score` entry, which the row type does not read",
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
+fn test_module_search_ft_search_with_scores() {
+    // valkey-search rejects WITHSCORES, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_search_with_scores(&mut ctx.connection(), |_| {});
 }
 
 #[cfg(feature = "cluster")]
@@ -1291,5 +1598,72 @@ mod cluster {
         // Wait until Search is ready on every primary, so the error comes from a ready node.
         PrimaryConnections::from_cluster(&ctx);
         run_ft_info_of_a_missing_index(&mut ctx.connection());
+    }
+
+    /// Waits until every primary has the index and has indexed its documents.
+    fn sync_primaries(primaries: &mut PrimaryConnections) -> impl FnMut(&str) + '_ {
+        |name| {
+            primaries.assert_index_propagated(name);
+            primaries.for_each(|con| wait_until_indexed(con, name));
+        }
+    }
+
+    #[test]
+    fn test_module_search_ft_search_without_options() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_search_without_options(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_search_with_return_sort_and_limit() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        let is_valkey = ctx.supports(VALKEY_SEARCH_ANY);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_search_with_return_sort_and_limit(
+            &mut ctx.connection(),
+            is_valkey,
+            sync_primaries(&mut primaries),
+        );
+    }
+
+    #[test]
+    fn test_module_search_ft_search_knn_with_a_vector_parameter() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        let is_valkey = ctx.supports(VALKEY_SEARCH_ANY);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_search_knn_with_a_vector_parameter(
+            &mut ctx.connection(),
+            is_valkey,
+            sync_primaries(&mut primaries),
+        );
+    }
+
+    #[test]
+    fn test_module_search_ft_search_with_a_syntax_error() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_search_with_a_syntax_error(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_search_of_a_missing_index() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        // Wait until Search is ready on every primary, so the error comes from a ready node.
+        PrimaryConnections::from_cluster(&ctx);
+        run_ft_search_of_a_missing_index(&mut ctx.connection());
+    }
+
+    #[test]
+    fn test_module_search_ft_search_with_scores() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_search_with_scores(&mut ctx.connection(), sync_primaries(&mut primaries));
     }
 }
