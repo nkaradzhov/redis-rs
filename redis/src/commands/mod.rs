@@ -3024,14 +3024,15 @@ implement_commands! {
     /// # Example
     ///
     /// ```rust,no_run
-    /// use redis::{Commands, search::{AggregateOptions, CursorOptions, CursorReadOptions}};
+    /// use redis::{Commands, search::{AggregateOptions, CursorOptions, CursorReadOptions, CursorReply}};
     ///
     /// # fn example() -> redis::RedisResult<()> {
     /// # let client = redis::Client::open("redis://127.0.0.1/")?;
     /// # let mut con = client.get_connection()?;
     /// let options = AggregateOptions::new().load("@price");
     /// let cursor = CursorOptions::new().count(100);
-    /// let mut page = con.ft_aggregate_with_cursor("products", "*", &options, &cursor)?;
+    /// let mut page: CursorReply =
+    ///     con.ft_aggregate_with_cursor("products", "*", &options, &cursor)?;
     /// let mut rows = page.results.rows;
     /// while page.cursor_id != 0 {
     ///     page = con.ft_cursor_read("products", page.cursor_id, &CursorReadOptions::new())?;
@@ -3059,12 +3060,12 @@ implement_commands! {
     /// # Example
     ///
     /// ```rust,no_run
-    /// use redis::{Commands, search::{AggregateOptions, CursorOptions, CursorReadOptions}};
+    /// use redis::{Commands, search::{AggregateOptions, CursorOptions, CursorReadOptions, CursorReply}};
     ///
     /// # fn example() -> redis::RedisResult<()> {
     /// # let client = redis::Client::open("redis://127.0.0.1/")?;
     /// # let mut con = client.get_connection()?;
-    /// let mut page = con.ft_aggregate_with_cursor(
+    /// let mut page: CursorReply = con.ft_aggregate_with_cursor(
     ///     "products",
     ///     "*",
     ///     &AggregateOptions::new(),
@@ -3094,12 +3095,12 @@ implement_commands! {
     /// # Example
     ///
     /// ```rust,no_run
-    /// use redis::{Commands, search::{AggregateOptions, CursorOptions}};
+    /// use redis::{Commands, search::{AggregateOptions, CursorOptions, CursorReply}};
     ///
     /// # fn example() -> redis::RedisResult<()> {
     /// # let client = redis::Client::open("redis://127.0.0.1/")?;
     /// # let mut con = client.get_connection()?;
-    /// let page = con.ft_aggregate_with_cursor(
+    /// let page: CursorReply = con.ft_aggregate_with_cursor(
     ///     "products",
     ///     "*",
     ///     &AggregateOptions::new(),
