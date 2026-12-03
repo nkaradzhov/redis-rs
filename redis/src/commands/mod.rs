@@ -4,7 +4,9 @@ use crate::cmd::{Cmd, Iter, cmd};
 use crate::connection::{Connection, ConnectionLike, Msg, RedisConnectionInfo};
 use crate::pipeline::Pipeline;
 #[cfg(feature = "search")]
-use crate::search::{AlterOptions, CreateOptions, DropIndexOptions, SearchSchema};
+use crate::search::{
+    AlterOptions, CreateOptions, DropIndexOptions, SearchSchema, SynUpdateOptions,
+};
 use crate::types::{
     ExistenceCheck, ExpireOption, Expiry, FieldExistenceCheck, FromRedisValue, IncrexResult,
     IntegerReplyOrNoOp, NumericBehavior, RedisResult, RedisWrite, SetExpiry, ToRedisArgs,
@@ -3129,6 +3131,98 @@ implement_commands! {
     #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
     fn ft_dictdump<D: ToSingleRedisArg>(dict: D) -> (Vec<String>) {
         ready_cmd!("FT.DICTDUMP", dict).take()
+    }
+
+    /// Add terms to a synonym group of an index. A search for one term of a group also
+    /// finds the documents that hold another term of the group.
+    ///
+    /// ```text
+    /// FT.SYNUPDATE index synonym_group_id [SKIPINITIALSCAN] term [term ...]
+    /// ```
+    ///
+    /// The server creates the group if it does not exist.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::SynUpdateOptions};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let _: () = con.ft_synupdate(
+    ///     "products",
+    ///     "footwear",
+    ///     &SynUpdateOptions::new(),
+    ///     &["shoes", "sneakers", "trainers"],
+    /// )?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.synupdate)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_synupdate<K: ToSingleRedisArg, G: ToSingleRedisArg, T: ToRedisArgs>(index_name: K, synonym_group_id: G, options: &SynUpdateOptions, terms: T) -> (()) {
+        ready_cmd!("FT.SYNUPDATE", index_name, synonym_group_id, options, terms).take()
+    }
+
+    /// Return the synonym groups of an index, as a map from each term to the IDs of the
+    /// groups that hold it.
+    ///
+    /// ```text
+    /// FT.SYNDUMP index
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    /// use std::collections::HashMap;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let groups_of_term: HashMap<String, Vec<String>> = con.ft_syndump("products")?;
+    /// for (term, group_ids) in &groups_of_term {
+    ///     println!("{term}: {group_ids:?}");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.syndump)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_syndump<K: ToSingleRedisArg>(index_name: K) -> (std::collections::HashMap<String, Vec<String>>) {
+        ready_cmd!("FT.SYNDUMP", index_name).take()
+    }
+
+    /// Return the distinct values that the documents of an index hold in a tag field. The
+    /// values are in no fixed order.
+    ///
+    /// ```text
+    /// FT.TAGVALS index field_name
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let conditions: Vec<String> = con.ft_tagvals("products", "condition")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.tagvals)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_tagvals<K: ToSingleRedisArg, F: ToSingleRedisArg>(index_name: K, field_name: F) -> (Vec<String>) {
+        ready_cmd!("FT.TAGVALS", index_name, field_name).take()
     }
 
     // script commands

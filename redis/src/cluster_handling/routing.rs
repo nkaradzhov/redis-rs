@@ -830,6 +830,8 @@ fn base_routing(cmd: &[u8]) -> RouteBy {
         | b"FT.DICTDUMP"
         // Every node knows every index, so one node gives the full list.
         | b"FT._LIST"
+        | b"FT.SYNDUMP"
+        | b"FT.TAGVALS"
         | b"FUNCTION LIST"
         | b"LASTSAVE"
         | b"LOLWUT"
@@ -1417,6 +1419,21 @@ mod tests_routing {
             RoutingInfo::for_routable(cmd("FT.DICTDUMP").arg("dict")),
             Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
         );
+    }
+
+    #[test]
+    fn test_ft_syndump_and_ft_tagvals_are_routed_as_keyless_commands() {
+        // The index name is not a key, so these commands must not be routed by their first
+        // argument.
+        for command in [
+            cmd("FT.SYNDUMP").arg("idx"),
+            cmd("FT.TAGVALS").arg("idx").arg("field"),
+        ] {
+            assert_eq!(
+                RoutingInfo::for_routable(command),
+                Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
+            );
+        }
     }
 
     #[test]
