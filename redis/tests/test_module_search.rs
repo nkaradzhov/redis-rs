@@ -1164,6 +1164,76 @@ fn test_module_search_ft_dropindex_of_a_missing_index() {
     run_ft_dropindex_of_a_missing_index(&mut ctx.connection());
 }
 
+// FT.ALIASADD, FT.ALIASUPDATE and FT.ALIASDEL
+
+/// Returns the name of the index that `name` resolves to, where `name` is an index or an alias.
+fn resolve_index_name<C: redis::ConnectionLike>(
+    con: &mut C,
+    name: &str,
+) -> redis::RedisResult<String> {
+    let mut info: std::collections::HashMap<String, redis::Value> =
+        redis::cmd("FT.INFO").arg(name).query(con)?;
+    redis::from_redis_value(info.remove("index_name").unwrap()).map_err(Into::into)
+}
+
+/// Polls until `name` resolves to `expected`, where `None` means that it does not resolve. In a
+/// cluster, a change to an alias reaches the other nodes after the command replies.
+fn wait_until_resolved<C: redis::ConnectionLike>(con: &mut C, name: &str, expected: Option<&str>) {
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20);
+
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    loop {
+        let resolved = resolve_index_name(con, name);
+        if resolved.as_deref().ok() == expected {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{name} still resolved to {resolved:?} after {TIMEOUT:?}"
+        );
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+fn run_ft_alias_commands<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_index_with_a_document(con, "alias_index_a", "alias_a:", &mut on_created);
+    create_index_with_a_document(con, "alias_index_b", "alias_b:", &mut on_created);
+
+    assert_eq!(con.ft_aliasadd("alias", "alias_index_a"), Ok(()));
+    wait_until_resolved(con, "alias", Some("alias_index_a"));
+
+    assert_eq!(con.ft_aliasupdate("alias", "alias_index_b"), Ok(()));
+    wait_until_resolved(con, "alias", Some("alias_index_b"));
+
+    assert_eq!(con.ft_aliasdel("alias"), Ok(()));
+    wait_until_resolved(con, "alias", None);
+    let message = server_error_message(resolve_index_name(con, "alias").unwrap_err());
+    // Older Redis versions word the error differently.
+    assert!(
+        [
+            "alias: no such index",
+            "SEARCH_INDEX_NOT_FOUND Index not found: alias",
+        ]
+        .contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+
+    let error = con.ft_aliasdel::<_, ()>("alias").unwrap_err();
+    assert_eq!(server_error_message(error), "Alias does not exist");
+}
+
+#[test]
+fn test_module_search_ft_alias_commands() {
+    // valkey-search has no alias commands, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_alias_commands(&mut ctx.connection(), |_| {});
+}
+
 #[cfg(feature = "cluster")]
 mod cluster {
     use super::*;
@@ -1391,5 +1461,15 @@ mod cluster {
         // Wait until Search is ready on every primary, so the error comes from a ready node.
         PrimaryConnections::from_cluster(&ctx);
         run_ft_dropindex_of_a_missing_index(&mut ctx.connection());
+    }
+
+    #[test]
+    fn test_module_search_ft_alias_commands() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_alias_commands(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
     }
 }

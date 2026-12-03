@@ -2944,6 +2944,84 @@ implement_commands! {
         ready_cmd!("FT._LIST").take()
     }
 
+    /// Add an alias to a search index. Commands then accept the alias in place of the index name.
+    ///
+    /// ```text
+    /// FT.ALIASADD alias index
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let _: () = con.ft_aliasadd("current_products", "products_v1")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.aliasadd)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_aliasadd<A: ToSingleRedisArg, K: ToSingleRedisArg>(alias: A, index_name: K) -> (()) {
+        ready_cmd!("FT.ALIASADD", alias, index_name).take()
+    }
+
+    /// Point an alias at a search index. If the alias exists on another index, it moves.
+    ///
+    /// ```text
+    /// FT.ALIASUPDATE alias index
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let _: () = con.ft_aliasupdate("current_products", "products_v2")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.aliasupdate)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_aliasupdate<A: ToSingleRedisArg, K: ToSingleRedisArg>(alias: A, index_name: K) -> (()) {
+        ready_cmd!("FT.ALIASUPDATE", alias, index_name).take()
+    }
+
+    /// Remove an alias from its search index.
+    ///
+    /// ```text
+    /// FT.ALIASDEL alias
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let _: () = con.ft_aliasdel("current_products")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.aliasdel)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_aliasdel<A: ToSingleRedisArg>(alias: A) -> (()) {
+        ready_cmd!("FT.ALIASDEL", alias).take()
+    }
+
     // script commands
 
     /// Load a script.
