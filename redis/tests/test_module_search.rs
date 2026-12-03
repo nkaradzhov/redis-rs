@@ -1899,6 +1899,78 @@ fn test_module_search_ft_hybrid_on_a_server_without_the_command() {
     );
 }
 
+fn suggestions_of<'a>(reply: &'a SpellCheckReply, term: &str) -> Vec<&'a str> {
+    let term = reply.terms.iter().find(|entry| entry.term == term).unwrap();
+    term.suggestions
+        .iter()
+        .map(|suggestion| suggestion.suggestion.as_str())
+        .collect()
+}
+
+fn run_ft_spellcheck<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+    let added: usize = redis::cmd("FT.DICTADD")
+        .arg("spellcheck_brands")
+        .arg("shoez")
+        .query(con)
+        .unwrap();
+    assert_eq!(added, 1);
+
+    let reply: SpellCheckReply = con
+        .ft_spellcheck(PRODUCTS_INDEX, "shoos bots", &SpellCheckOptions::new())
+        .unwrap();
+    assert_eq!(reply.terms.len(), 2);
+    assert_eq!(suggestions_of(&reply, "shoos"), ["shoes"]);
+    assert_eq!(suggestions_of(&reply, "bots"), ["boots"]);
+    for term in &reply.terms {
+        assert!(term.suggestions[0].score > 0.0, "{term:?}");
+    }
+
+    let options = SpellCheckOptions::new()
+        .distance(2)
+        .include_terms("spellcheck_brands");
+    let reply: SpellCheckReply = con
+        .ft_spellcheck(PRODUCTS_INDEX, "shoos zzzzzz", &options)
+        .unwrap();
+    assert_eq!(suggestions_of(&reply, "shoos"), ["shoes", "shoez"]);
+    assert!(suggestions_of(&reply, "zzzzzz").is_empty());
+}
+
+#[test]
+fn test_module_search_ft_spellcheck() {
+    // The valkey-search version under test has no FT.SPELLCHECK, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_spellcheck(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_spellcheck_with_a_missing_dictionary<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+
+    let options = SpellCheckOptions::new().include_terms("missing_dictionary");
+    let error = con
+        .ft_spellcheck::<_, _, SpellCheckReply>(PRODUCTS_INDEX, "shoos", &options)
+        .unwrap_err();
+    assert_eq!(
+        server_error_message(error),
+        "Dict does not exist: missing_dictionary"
+    );
+}
+
+#[test]
+fn test_module_search_ft_spellcheck_with_a_missing_dictionary() {
+    // The valkey-search version under test has no FT.SPELLCHECK, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_spellcheck_with_a_missing_dictionary(&mut ctx.connection(), |_| {});
+}
+
 #[cfg(feature = "cluster")]
 mod cluster {
     use super::*;
@@ -2174,5 +2246,24 @@ mod cluster {
         skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_4);
         let mut primaries = PrimaryConnections::from_cluster(&ctx);
         run_ft_hybrid_with_a_syntax_error(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_spellcheck() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_spellcheck(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_spellcheck_with_a_missing_dictionary() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_spellcheck_with_a_missing_dictionary(
+            &mut ctx.connection(),
+            sync_primaries(&mut primaries),
+        );
     }
 }

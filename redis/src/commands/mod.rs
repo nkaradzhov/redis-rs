@@ -7,7 +7,7 @@ use crate::pipeline::Pipeline;
 use crate::search::{
     AggregateOptions, AggregateReply, CreateOptions, CursorOptions, CursorReadOptions, CursorReply,
     ExplainOptions, HybridOptions, HybridReply, HybridSearch, HybridVectorSearch, InfoReply,
-    ProfileOptions, ProfileReply, SearchOptions, SearchSchema,
+    ProfileOptions, ProfileReply, SearchOptions, SearchSchema, SpellCheckOptions, SpellCheckReply,
 };
 use crate::types::{
     ExistenceCheck, ExpireOption, Expiry, FieldExistenceCheck, FromRedisValue, IncrexResult,
@@ -3304,6 +3304,39 @@ implement_commands! {
     #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
     fn ft_hybrid<K: ToSingleRedisArg>(index_name: K, search: &HybridSearch, vector: &HybridVectorSearch, options: &HybridOptions) -> (HybridReply) {
         ready_cmd!("FT.HYBRID", index_name, search, vector, options).take()
+    }
+
+    /// Check the spelling of the terms of a query, and suggest terms from the index and
+    /// from custom dictionaries.
+    ///
+    /// ```text
+    /// FT.SPELLCHECK index query [options]
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::{SpellCheckOptions, SpellCheckReply}};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let options = SpellCheckOptions::new().distance(2).include_terms("brands");
+    /// let reply: SpellCheckReply = con.ft_spellcheck("products", "runing shoos", &options)?;
+    /// for term in &reply.terms {
+    ///     let suggestions: Vec<&str> =
+    ///         term.suggestions.iter().map(|s| s.suggestion.as_str()).collect();
+    ///     println!("{}: {suggestions:?}", term.term);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.spellcheck)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_spellcheck<K: ToSingleRedisArg, Q: ToSingleRedisArg>(index_name: K, query: Q, options: &SpellCheckOptions) -> (SpellCheckReply) {
+        ready_cmd!("FT.SPELLCHECK", index_name, query, options).take()
     }
 
     // script commands

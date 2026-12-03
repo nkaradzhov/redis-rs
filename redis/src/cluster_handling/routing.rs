@@ -846,6 +846,7 @@ fn base_routing(cmd: &[u8]) -> RouteBy {
         | b"FT.INFO"
         | b"FT.PROFILE"
         | b"FT.SEARCH"
+        | b"FT.SPELLCHECK"
         | b"FUNCTION LIST"
         | b"LASTSAVE"
         | b"LOLWUT"
@@ -1472,6 +1473,16 @@ mod tests_routing {
         // The index name is not a key, so FT.SEARCH must not be routed by its first argument.
         assert_eq!(
             RoutingInfo::for_routable(cmd("FT.SEARCH").arg("idx").arg("*")),
+            Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
+        );
+    }
+
+    #[test]
+    fn test_ft_spellcheck_is_routed_as_a_keyless_command() {
+        // The index name is not a key, so FT.SPELLCHECK must not be routed by its first
+        // argument.
+        assert_eq!(
+            RoutingInfo::for_routable(cmd("FT.SPELLCHECK").arg("idx").arg("shoos")),
             Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
         );
     }
