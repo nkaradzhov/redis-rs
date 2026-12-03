@@ -832,6 +832,7 @@ fn base_routing(cmd: &[u8]) -> RouteBy {
         | b"COMMAND"
         | b"CONFIG GET"
         | b"ECHO"
+        | b"FT.AGGREGATE"
         | b"FT.CREATE"
         | b"FT.INFO"
         | b"FT.SEARCH"
@@ -1391,6 +1392,15 @@ mod tests_routing {
         // The index name is not a key, so FT.INFO must not be routed by its first argument.
         assert_eq!(
             RoutingInfo::for_routable(cmd("FT.INFO").arg("idx")),
+            Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
+        );
+    }
+
+    #[test]
+    fn test_ft_aggregate_is_routed_as_a_keyless_command() {
+        // The index name is not a key, so FT.AGGREGATE must not be routed by its first argument.
+        assert_eq!(
+            RoutingInfo::for_routable(cmd("FT.AGGREGATE").arg("idx").arg("*")),
             Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
         );
     }

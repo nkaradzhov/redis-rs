@@ -1,0 +1,22 @@
+*3
+    :2
+    *6
+        +category
+        $5
+        shoes
+        +total
+        $3
+        200
+        +count
+        $1
+        2
+    *6
+        +category
+        $4
+        hats
+        +total
+        $2
+        25
+        +count
+        $1
+        1

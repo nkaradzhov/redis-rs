@@ -4,7 +4,9 @@ use crate::cmd::{Cmd, Iter, cmd};
 use crate::connection::{Connection, ConnectionLike, Msg, RedisConnectionInfo};
 use crate::pipeline::Pipeline;
 #[cfg(feature = "search")]
-use crate::search::{CreateOptions, InfoReply, SearchOptions, SearchSchema};
+use crate::search::{
+    AggregateOptions, AggregateReply, CreateOptions, InfoReply, SearchOptions, SearchSchema,
+};
 use crate::types::{
     ExistenceCheck, ExpireOption, Expiry, FieldExistenceCheck, FromRedisValue, IncrexResult,
     IntegerReplyOrNoOp, NumericBehavior, RedisResult, RedisWrite, SetExpiry, ToRedisArgs,
@@ -2972,6 +2974,41 @@ implement_commands! {
     #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
     fn ft_search<K: ToSingleRedisArg, Q: ToSingleRedisArg>(index_name: K, query: Q, options: &SearchOptions) -> Generic {
         ready_cmd!("FT.SEARCH", index_name, query, options).take()
+    }
+
+    /// Run a query on an index, and pass the results through a pipeline of steps that group,
+    /// sort, filter and transform them.
+    ///
+    /// ```text
+    /// FT.AGGREGATE index query [options]
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::{AggregateGroupBy, AggregateOptions, AggregateReducer, AggregateReply}};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let options = AggregateOptions::new().group_by(
+    ///     AggregateGroupBy::new("@category").reduce(AggregateReducer::sum("@price").alias("total")),
+    /// );
+    /// let reply: AggregateReply = con.ft_aggregate("products", "*", &options)?;
+    /// for row in &reply.rows {
+    ///     let category: String = redis::from_redis_value_ref(&row["category"])?;
+    ///     let total: f64 = redis::from_redis_value_ref(&row["total"])?;
+    ///     println!("{category}: {total}");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.aggregate)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_aggregate<K: ToSingleRedisArg, Q: ToSingleRedisArg>(index_name: K, query: Q, options: &AggregateOptions) -> (AggregateReply) {
+        ready_cmd!("FT.AGGREGATE", index_name, query, options).take()
     }
 
     // script commands

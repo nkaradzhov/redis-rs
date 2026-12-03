@@ -4,11 +4,13 @@
 //!
 //! Documentation: <https://redis.io/docs/latest/develop/ai/search-and-query/>
 
+pub mod aggregate;
 mod common;
 pub mod create;
 pub mod info;
 pub mod query;
 
+pub use aggregate::*;
 pub use common::SortOrder;
 pub use create::*;
 pub use info::*;

@@ -1478,6 +1478,83 @@ fn test_module_search_ft_search_with_scores() {
     run_ft_search_with_scores(&mut ctx.connection(), |_| {});
 }
 
+// FT.AGGREGATE
+
+fn run_ft_aggregate_group_and_sum<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+
+    let condition = format!("@{TAG_FIELD_NAME}");
+    let price = format!("@{NUMERIC_FIELD_NAME}");
+    let options = AggregateOptions::new()
+        .load(&[&condition, &price])
+        .group_by(
+            AggregateGroupBy::new(&condition)
+                .reduce(AggregateReducer::sum(&price).alias("total"))
+                .reduce(AggregateReducer::count().alias("count")),
+        )
+        .sort_by(AggregateSortBy::new().property("@total", SortOrder::Descending));
+    let reply: AggregateReply = con
+        .ft_aggregate(PRODUCTS_INDEX, ALL_PRODUCTS_QUERY, &options)
+        .unwrap();
+    let rows: Vec<(String, f64, u64)> = reply
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                field(row, TAG_FIELD_NAME),
+                redis::from_redis_value_ref(&row["total"]).unwrap(),
+                redis::from_redis_value_ref(&row["count"]).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("used".to_string(), 120.0, 1),
+            ("new".to_string(), 105.0, 2)
+        ]
+    );
+}
+
+#[test]
+fn test_module_search_ft_aggregate_group_and_sum() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    run_ft_aggregate_group_and_sum(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_aggregate_of_a_missing_index<C: redis::ConnectionLike>(con: &mut C) {
+    let error = con
+        .ft_aggregate::<_, _, AggregateReply>("missing_index", "shoes", &AggregateOptions::new())
+        .unwrap_err();
+    let message = server_error_message(error);
+    // Each server, and older Redis versions, word the error differently.
+    assert!(
+        [
+            "No such index missing_index",
+            "SEARCH_INDEX_NOT_FOUND Index not found: missing_index",
+            "Index with name 'missing_index' not found in database 0",
+        ]
+        .contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn test_module_search_ft_aggregate_of_a_missing_index() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    run_ft_aggregate_of_a_missing_index(&mut ctx.connection());
+}
+
 #[cfg(feature = "cluster")]
 mod cluster {
     use super::*;
@@ -1665,5 +1742,22 @@ mod cluster {
         skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
         let mut primaries = PrimaryConnections::from_cluster(&ctx);
         run_ft_search_with_scores(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_aggregate_group_and_sum() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_aggregate_group_and_sum(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_aggregate_of_a_missing_index() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        // Wait until Search is ready on every primary, so the error comes from a ready node.
+        PrimaryConnections::from_cluster(&ctx);
+        run_ft_aggregate_of_a_missing_index(&mut ctx.connection());
     }
 }
