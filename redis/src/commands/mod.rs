@@ -8,6 +8,7 @@ use crate::search::{
     AggregateOptions, AggregateReply, CreateOptions, CursorOptions, CursorReadOptions, CursorReply,
     ExplainOptions, HybridOptions, HybridReply, HybridSearch, HybridVectorSearch, InfoReply,
     ProfileOptions, ProfileReply, SearchOptions, SearchSchema, SpellCheckOptions, SpellCheckReply,
+    SugAddOptions, SugGetOptions,
 };
 use crate::types::{
     ExistenceCheck, ExpireOption, Expiry, FieldExistenceCheck, FromRedisValue, IncrexResult,
@@ -3337,6 +3338,136 @@ implement_commands! {
     #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
     fn ft_spellcheck<K: ToSingleRedisArg, Q: ToSingleRedisArg>(index_name: K, query: Q, options: &SpellCheckOptions) -> (SpellCheckReply) {
         ready_cmd!("FT.SPELLCHECK", index_name, query, options).take()
+    }
+
+    /// Add a suggestion to an auto-complete dictionary, and return the number of
+    /// suggestions that the dictionary then holds.
+    ///
+    /// ```text
+    /// FT.SUGADD key string score [INCR] [PAYLOAD payload]
+    /// ```
+    ///
+    /// The dictionary is stored at `key`, and the server creates it if it does not exist.
+    /// A suggestion with a higher `score` comes earlier in the reply of
+    /// [`ft_sugget`](Self::ft_sugget).
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::SugAddOptions};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let size: usize =
+    ///     con.ft_sugadd("product_names", "running shoes", 1.0, &SugAddOptions::new())?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.sugadd)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_sugadd<K: ToSingleRedisArg, S: ToSingleRedisArg>(key: K, string: S, score: f64, options: &SugAddOptions) -> (usize) {
+        ready_cmd!("FT.SUGADD", key, string, score, options).take()
+    }
+
+    /// Return the suggestions of an auto-complete dictionary that start with a prefix.
+    ///
+    /// ```text
+    /// FT.SUGGET key prefix [FUZZY] [WITHSCORES] [WITHPAYLOADS] [MAX max]
+    /// ```
+    ///
+    /// The layout of the reply follows the options, so read the reply as the type that
+    /// matches them:
+    ///
+    /// | Options | Reply type |
+    /// |---------|------------|
+    /// | none | `Vec<String>` |
+    /// | `with_scores()` | `Vec<(String, f64)>` |
+    /// | `with_payloads()` | `Vec<(String, Option<String>)>` |
+    /// | `with_scores().with_payloads()` | `Vec<(String, f64, Option<String>)>` |
+    ///
+    /// The list is empty if no suggestion matches or the dictionary does not exist.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::SugGetOptions};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let names: Vec<String> = con.ft_sugget("product_names", "run", &SugGetOptions::new())?;
+    ///
+    /// let options = SugGetOptions::new().fuzzy().with_scores().max(5);
+    /// let scored: Vec<(String, f64)> = con.ft_sugget("product_names", "run", &options)?;
+    /// for (name, score) in scored {
+    ///     println!("{name}: {score}");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.sugget)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_sugget<K: ToSingleRedisArg, P: ToSingleRedisArg>(key: K, prefix: P, options: &SugGetOptions) -> Generic {
+        ready_cmd!("FT.SUGGET", key, prefix, options).take()
+    }
+
+    /// Delete a suggestion from an auto-complete dictionary. Returns `true` if the
+    /// dictionary held the suggestion.
+    ///
+    /// ```text
+    /// FT.SUGDEL key string
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let deleted: bool = con.ft_sugdel("product_names", "running shoes")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.sugdel)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_sugdel<K: ToSingleRedisArg, S: ToSingleRedisArg>(key: K, string: S) -> (bool) {
+        ready_cmd!("FT.SUGDEL", key, string).take()
+    }
+
+    /// Return the number of suggestions in an auto-complete dictionary. It is 0 if the
+    /// dictionary does not exist.
+    ///
+    /// ```text
+    /// FT.SUGLEN key
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let size: usize = con.ft_suglen("product_names")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.suglen)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_suglen<K: ToSingleRedisArg>(key: K) -> (usize) {
+        ready_cmd!("FT.SUGLEN", key).take()
     }
 
     // script commands

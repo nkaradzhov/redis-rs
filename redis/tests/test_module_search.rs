@@ -1971,6 +1971,108 @@ fn test_module_search_ft_spellcheck_with_a_missing_dictionary() {
     run_ft_spellcheck_with_a_missing_dictionary(&mut ctx.connection(), |_| {});
 }
 
+fn run_ft_suggestion_commands<C: redis::ConnectionLike>(con: &mut C) {
+    let key = "suggestion_commands_names";
+    assert_eq!(con.ft_suglen(key), Ok(0));
+    assert_eq!(
+        con.ft_sugget(key, "run", &SugGetOptions::new()),
+        Ok(Vec::<String>::new())
+    );
+
+    assert_eq!(
+        con.ft_sugadd(key, "running socks", 1.0, &SugAddOptions::new()),
+        Ok(1)
+    );
+    assert_eq!(
+        con.ft_sugadd(
+            key,
+            "running shoes",
+            1.0,
+            &SugAddOptions::new().payload("product:1")
+        ),
+        Ok(2)
+    );
+    assert_eq!(
+        con.ft_sugadd(key, "rain boots", 1.0, &SugAddOptions::new()),
+        Ok(3)
+    );
+    // The suggestion exists, so the size stays the same and the score grows.
+    assert_eq!(
+        con.ft_sugadd(key, "running shoes", 2.0, &SugAddOptions::new().increment()),
+        Ok(3)
+    );
+    assert_eq!(con.ft_suglen(key), Ok(3));
+
+    let names: Vec<String> = con.ft_sugget(key, "run", &SugGetOptions::new()).unwrap();
+    assert_eq!(names, ["running shoes", "running socks"]);
+
+    let scored: Vec<(String, f64)> = con
+        .ft_sugget(key, "run", &SugGetOptions::new().with_scores())
+        .unwrap();
+    let names: Vec<&str> = scored.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["running shoes", "running socks"]);
+    assert!(scored[0].1 > scored[1].1, "{scored:?}");
+
+    let with_payloads: Vec<(String, Option<String>)> = con
+        .ft_sugget(key, "run", &SugGetOptions::new().with_payloads())
+        .unwrap();
+    assert_eq!(
+        with_payloads,
+        [
+            ("running shoes".to_owned(), Some("product:1".to_owned())),
+            ("running socks".to_owned(), None),
+        ]
+    );
+
+    let options = SugGetOptions::new().with_scores().with_payloads().max(1);
+    let best: Vec<(String, f64, Option<String>)> = con.ft_sugget(key, "run", &options).unwrap();
+    assert_eq!(best.len(), 1);
+    assert_eq!(best[0].0, "running shoes");
+    assert_eq!(best[0].2.as_deref(), Some("product:1"));
+
+    let fuzzy: Vec<String> = con
+        .ft_sugget(key, "rvn", &SugGetOptions::new().fuzzy())
+        .unwrap();
+    assert_eq!(fuzzy, ["running shoes", "running socks"]);
+
+    assert_eq!(con.ft_sugdel(key, "running socks"), Ok(true));
+    assert_eq!(con.ft_sugdel(key, "running socks"), Ok(false));
+    assert_eq!(con.ft_suglen(key), Ok(2));
+    let names: Vec<String> = con.ft_sugget(key, "run", &SugGetOptions::new()).unwrap();
+    assert_eq!(names, ["running shoes"]);
+}
+
+#[test]
+fn test_module_search_ft_suggestion_commands() {
+    // The valkey-search version under test has no suggestion commands, so this runs on
+    // Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_suggestion_commands(&mut ctx.connection());
+}
+
+fn run_ft_suggestion_commands_on_a_key_of_another_type<C: redis::ConnectionLike>(con: &mut C) {
+    let key = "suggestion_commands_string";
+    assert_eq!(con.set(key, "value"), Ok(()));
+
+    let wrong_type = "WRONGTYPE Operation against a key holding the wrong kind of value";
+    let error = con
+        .ft_sugadd::<_, _, usize>(key, "running shoes", 1.0, &SugAddOptions::new())
+        .unwrap_err();
+    assert_eq!(server_error_message(error), wrong_type);
+    let error = con
+        .ft_sugget::<_, _, Vec<String>>(key, "run", &SugGetOptions::new())
+        .unwrap_err();
+    assert_eq!(server_error_message(error), wrong_type);
+    let error = con.ft_suglen::<_, usize>(key).unwrap_err();
+    assert_eq!(server_error_message(error), wrong_type);
+}
+
+#[test]
+fn test_module_search_ft_suggestion_commands_on_a_key_of_another_type() {
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_suggestion_commands_on_a_key_of_another_type(&mut ctx.connection());
+}
+
 #[cfg(feature = "cluster")]
 mod cluster {
     use super::*;
@@ -2265,5 +2367,19 @@ mod cluster {
             &mut ctx.connection(),
             sync_primaries(&mut primaries),
         );
+    }
+
+    #[test]
+    fn test_module_search_ft_suggestion_commands() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        run_ft_suggestion_commands(&mut ctx.connection());
+    }
+
+    #[test]
+    fn test_module_search_ft_suggestion_commands_on_a_key_of_another_type() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        run_ft_suggestion_commands_on_a_key_of_another_type(&mut ctx.connection());
     }
 }

@@ -1478,6 +1478,22 @@ mod tests_routing {
     }
 
     #[test]
+    fn test_ft_suggestion_commands_are_routed_to_the_primary_of_their_key() {
+        // The suggestion dictionary is a key, unlike an index name.
+        let primary = RoutingInfo::SingleNode(SingleNodeRoutingInfo::SpecificNode(
+            Route::with_key(b"sug", SlotAddr::Master),
+        ));
+        for command in [
+            cmd("FT.SUGADD").arg("sug").arg("shoes").arg(1),
+            cmd("FT.SUGGET").arg("sug").arg("sh"),
+            cmd("FT.SUGDEL").arg("sug").arg("shoes"),
+            cmd("FT.SUGLEN").arg("sug"),
+        ] {
+            assert_eq!(RoutingInfo::for_routable(command), Some(primary.clone()));
+        }
+    }
+
+    #[test]
     fn test_ft_spellcheck_is_routed_as_a_keyless_command() {
         // The index name is not a key, so FT.SPELLCHECK must not be routed by its first
         // argument.

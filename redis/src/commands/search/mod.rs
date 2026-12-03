@@ -13,6 +13,7 @@ pub mod info;
 pub mod profile;
 pub mod query;
 pub mod spellcheck;
+mod suggestion;
 
 pub use aggregate::*;
 pub use common::SortOrder;
@@ -23,6 +24,7 @@ pub use info::*;
 pub use profile::*;
 pub use query::*;
 pub use spellcheck::*;
+pub use suggestion::*;
 
 #[cfg(test)]
 pub(crate) mod test_support {
