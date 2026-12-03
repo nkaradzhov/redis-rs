@@ -1234,6 +1234,89 @@ fn test_module_search_ft_alias_commands() {
     run_ft_alias_commands(&mut ctx.connection(), |_| {});
 }
 
+// FT.ALTER
+
+/// Returns the names of the attributes of an index, sorted.
+fn attribute_names<C: redis::ConnectionLike>(con: &mut C, index_name: &str) -> Vec<String> {
+    type Entries = std::collections::HashMap<String, redis::Value>;
+    let mut info: Entries = redis::cmd("FT.INFO").arg(index_name).query(con).unwrap();
+    let attributes: Vec<Entries> =
+        redis::from_redis_value(info.remove("attributes").unwrap()).unwrap();
+    let mut names: Vec<String> = attributes
+        .into_iter()
+        .map(|mut attribute| {
+            redis::from_redis_value(attribute.remove("attribute").unwrap()).unwrap()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+fn run_ft_alter<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20);
+
+    create_index_with_a_document(con, "altered_index", "altered:", &mut on_created);
+    assert_eq!(attribute_names(con, "altered_index"), vec![TEXT_FIELD_NAME]);
+
+    let schema = schema! {
+        NUMERIC_FIELD_NAME => SchemaNumericField::new(),
+        TAG_FIELD_NAME => SchemaTagField::new(),
+    };
+    assert_eq!(
+        con.ft_alter("altered_index", &AlterOptions::new(), &schema),
+        Ok(())
+    );
+    // In a cluster, the new attributes reach the other nodes after the command replies.
+    let expected = vec![TAG_FIELD_NAME, NUMERIC_FIELD_NAME, TEXT_FIELD_NAME];
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    loop {
+        let names = attribute_names(con, "altered_index");
+        if names == expected {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "attributes were still {names:?} after {TIMEOUT:?}"
+        );
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+#[test]
+fn test_module_search_ft_alter() {
+    // valkey-search has no FT.ALTER, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_alter(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_alter_of_a_missing_index<C: redis::ConnectionLike>(con: &mut C) {
+    let schema = SearchSchema::new(TEXT_FIELD_NAME, SchemaTextField::new());
+    let error = con
+        .ft_alter::<_, ()>("missing_index", &AlterOptions::new(), &schema)
+        .unwrap_err();
+    let message = server_error_message(error);
+    // Older Redis versions word the error differently.
+    assert!(
+        [
+            "missing_index: no such index",
+            "SEARCH_INDEX_NOT_FOUND Index not found: missing_index",
+        ]
+        .contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn test_module_search_ft_alter_of_a_missing_index() {
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_alter_of_a_missing_index(&mut ctx.connection());
+}
+
 #[cfg(feature = "cluster")]
 mod cluster {
     use super::*;
@@ -1471,5 +1554,24 @@ mod cluster {
         run_ft_alias_commands(&mut ctx.connection(), |name| {
             primaries.assert_index_propagated(name);
         });
+    }
+
+    #[test]
+    fn test_module_search_ft_alter() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_alter(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_alter_of_a_missing_index() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        // Wait until Search is ready on every primary, so the error comes from a ready node.
+        PrimaryConnections::from_cluster(&ctx);
+        run_ft_alter_of_a_missing_index(&mut ctx.connection());
     }
 }

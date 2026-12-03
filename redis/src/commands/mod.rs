@@ -4,7 +4,7 @@ use crate::cmd::{Cmd, Iter, cmd};
 use crate::connection::{Connection, ConnectionLike, Msg, RedisConnectionInfo};
 use crate::pipeline::Pipeline;
 #[cfg(feature = "search")]
-use crate::search::{CreateOptions, DropIndexOptions, SearchSchema};
+use crate::search::{AlterOptions, CreateOptions, DropIndexOptions, SearchSchema};
 use crate::types::{
     ExistenceCheck, ExpireOption, Expiry, FieldExistenceCheck, FromRedisValue, IncrexResult,
     IntegerReplyOrNoOp, NumericBehavior, RedisResult, RedisWrite, SetExpiry, ToRedisArgs,
@@ -3020,6 +3020,35 @@ implement_commands! {
     #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
     fn ft_aliasdel<A: ToSingleRedisArg>(alias: A) -> (()) {
         ready_cmd!("FT.ALIASDEL", alias).take()
+    }
+
+    /// Add attributes to the schema of a search index.
+    ///
+    /// ```text
+    /// FT.ALTER index [SKIPINITIALSCAN] SCHEMA ADD field options [field options ...]
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, schema, search::{AlterOptions, SchemaNumericField}};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let new_attributes = schema! {
+    ///     "stock" => SchemaNumericField::new(),
+    /// };
+    /// let _: () = con.ft_alter("products", &AlterOptions::new(), &new_attributes)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.alter)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_alter<K: ToSingleRedisArg>(index_name: K, options: &AlterOptions, schema: &SearchSchema) -> (()) {
+        ready_cmd!("FT.ALTER", index_name, options, "SCHEMA", "ADD", schema).take()
     }
 
     // script commands
