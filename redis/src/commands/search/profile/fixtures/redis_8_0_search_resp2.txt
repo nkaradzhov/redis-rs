@@ -1,0 +1,97 @@
+*2
+    *5
+        :3
+        $9
+        product:1
+        *6
+            $5
+            title
+            $13
+            running shoes
+            $8
+            category
+            $5
+            shoes
+            $5
+            price
+            $2
+            80
+        $9
+        product:2
+        *6
+            $5
+            title
+            $13
+            leather boots
+            $8
+            category
+            $5
+            shoes
+            $5
+            price
+            $3
+            120
+    *4
+        +Shards
+        *1
+            *12
+                +Total profile time
+                $1
+                0
+                +Parsing time
+                $1
+                0
+                +Pipeline creation time
+                $1
+                0
+                +Warning
+                +None
+                +Iterators profile
+                *10
+                    +Type
+                    +NUMERIC
+                    +Term
+                    +25 - 120
+                    +Time
+                    $1
+                    0
+                    +Counter
+                    :3
+                    +Size
+                    :3
+                +Result processors profile
+                *4
+                    *6
+                        +Type
+                        +Index
+                        +Time
+                        $1
+                        0
+                        +Counter
+                        :3
+                    *6
+                        +Type
+                        +Scorer
+                        +Time
+                        $1
+                        0
+                        +Counter
+                        :3
+                    *6
+                        +Type
+                        +Sorter
+                        +Time
+                        $1
+                        0
+                        +Counter
+                        :2
+                    *6
+                        +Type
+                        +Loader
+                        +Time
+                        $1
+                        0
+                        +Counter
+                        :2
+        +Coordinator
+        *0

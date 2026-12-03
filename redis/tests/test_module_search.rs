@@ -1698,6 +1698,109 @@ fn test_module_search_ft_explain_with_a_syntax_error() {
     run_ft_explain_with_a_syntax_error(&mut ctx.connection(), |_| {});
 }
 
+fn run_ft_profile_search<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+
+    let reply: ProfileReply<SearchReply<SearchDocumentId>> = con
+        .ft_profile_search(
+            PRODUCTS_INDEX,
+            &ProfileOptions::new().limited(),
+            ALL_PRODUCTS_QUERY,
+            &SearchOptions::new().no_content(),
+        )
+        .unwrap();
+
+    assert_eq!(reply.results.total_results, 3);
+    let mut ids: Vec<_> = reply.results.results.iter().map(|row| &row.id).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["product:1", "product:2", "product:3"]);
+    assert!(!reply.shards.is_empty());
+    for shard in &reply.shards {
+        assert!(shard.warnings.is_empty(), "{:?}", shard.warnings);
+        assert!(shard.iterators_profile.is_some());
+        assert!(shard.result_processors_profile.is_some());
+    }
+}
+
+#[test]
+fn test_module_search_ft_profile_search() {
+    // The valkey-search version under test has no FT.PROFILE, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_profile_search(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_profile_aggregate<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+
+    let options = AggregateOptions::new()
+        .group_by(AggregateGroupBy::new("@condition").reduce(AggregateReducer::count()));
+    let reply: ProfileReply<AggregateReply> = con
+        .ft_profile_aggregate(
+            PRODUCTS_INDEX,
+            &ProfileOptions::new(),
+            ALL_PRODUCTS_QUERY,
+            &options,
+        )
+        .unwrap();
+
+    let mut conditions: Vec<String> = reply
+        .results
+        .rows
+        .iter()
+        .map(|row| redis::from_redis_value_ref(&row["condition"]).unwrap())
+        .collect();
+    conditions.sort_unstable();
+    assert_eq!(conditions, ["new", "used"]);
+    assert!(!reply.shards.is_empty());
+    for shard in &reply.shards {
+        assert!(shard.warnings.is_empty(), "{:?}", shard.warnings);
+        assert!(shard.result_processors_profile.is_some());
+    }
+}
+
+#[test]
+fn test_module_search_ft_profile_aggregate() {
+    // The valkey-search version under test has no FT.PROFILE, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_profile_aggregate(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_profile_of_a_missing_index<C: redis::ConnectionLike>(con: &mut C) {
+    let error = con
+        .ft_profile_aggregate::<_, _, ProfileReply<AggregateReply>>(
+            "missing_index",
+            &ProfileOptions::new(),
+            ALL_PRODUCTS_QUERY,
+            &AggregateOptions::new(),
+        )
+        .unwrap_err();
+    let message = server_error_message(error);
+    // Older Redis versions word the error without the error code.
+    assert!(
+        [
+            "missing_index: no such index",
+            "SEARCH_INDEX_NOT_FOUND Index not found: missing_index",
+        ]
+        .contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn test_module_search_ft_profile_of_a_missing_index() {
+    // The valkey-search version under test has no FT.PROFILE, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_profile_of_a_missing_index(&mut ctx.connection());
+}
+
 #[cfg(feature = "cluster")]
 mod cluster {
     use super::*;
@@ -1934,5 +2037,28 @@ mod cluster {
         skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
         let mut primaries = PrimaryConnections::from_cluster(&ctx);
         run_ft_explain_with_a_syntax_error(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_profile_search() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_profile_search(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_profile_aggregate() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_profile_aggregate(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_profile_of_a_missing_index() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        run_ft_profile_of_a_missing_index(&mut ctx.connection());
     }
 }

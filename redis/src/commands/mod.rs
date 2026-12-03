@@ -6,7 +6,7 @@ use crate::pipeline::Pipeline;
 #[cfg(feature = "search")]
 use crate::search::{
     AggregateOptions, AggregateReply, CreateOptions, CursorOptions, CursorReadOptions, CursorReply,
-    ExplainOptions, InfoReply, SearchOptions, SearchSchema,
+    ExplainOptions, InfoReply, ProfileOptions, ProfileReply, SearchOptions, SearchSchema,
 };
 use crate::types::{
     ExistenceCheck, ExpireOption, Expiry, FieldExistenceCheck, FromRedisValue, IncrexResult,
@@ -3182,6 +3182,82 @@ implement_commands! {
     #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
     fn ft_explaincli<K: ToSingleRedisArg, Q: ToSingleRedisArg>(index_name: K, query: Q, options: &ExplainOptions) -> (Vec<String>) {
         ready_cmd!("FT.EXPLAINCLI", index_name, query, options).take()
+    }
+
+    /// Run a search, and return its results together with the execution details of each
+    /// shard.
+    ///
+    /// ```text
+    /// FT.PROFILE index SEARCH [LIMITED] QUERY query [options]
+    /// ```
+    ///
+    /// Read the reply as a [`ProfileReply`](crate::search::ProfileReply) of the
+    /// [`SearchReply`](crate::search::SearchReply) that the same options give with
+    /// [`ft_search`](Self::ft_search).
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::{ProfileOptions, ProfileReply, SearchOptions, SearchReply}};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let reply: ProfileReply<SearchReply> = con.ft_profile_search(
+    ///     "products",
+    ///     &ProfileOptions::new(),
+    ///     "@title:shoes",
+    ///     &SearchOptions::new(),
+    /// )?;
+    /// println!("{} documents", reply.results.total_results);
+    /// for shard in &reply.shards {
+    ///     println!("{:?} ms", shard.total_profile_time);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.profile)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_profile_search<K: ToSingleRedisArg, Q: ToSingleRedisArg>(index_name: K, profile: &ProfileOptions, query: Q, options: &SearchOptions) -> Generic {
+        ready_cmd!("FT.PROFILE", index_name, "SEARCH", profile, "QUERY", query, options).take()
+    }
+
+    /// Run an aggregation, and return its results together with the execution details of
+    /// each shard.
+    ///
+    /// ```text
+    /// FT.PROFILE index AGGREGATE [LIMITED] QUERY query [options]
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::{AggregateOptions, AggregateReply, ProfileOptions, ProfileReply}};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let reply: ProfileReply<AggregateReply> = con.ft_profile_aggregate(
+    ///     "products",
+    ///     &ProfileOptions::new().limited(),
+    ///     "*",
+    ///     &AggregateOptions::new().load_all(),
+    /// )?;
+    /// println!("{} rows", reply.results.rows.len());
+    /// for shard in &reply.shards {
+    ///     println!("{:?}", shard.result_processors_profile);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.profile)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_profile_aggregate<K: ToSingleRedisArg, Q: ToSingleRedisArg>(index_name: K, profile: &ProfileOptions, query: Q, options: &AggregateOptions) -> (ProfileReply<AggregateReply>) {
+        ready_cmd!("FT.PROFILE", index_name, "AGGREGATE", profile, "QUERY", query, options).take()
     }
 
     // script commands

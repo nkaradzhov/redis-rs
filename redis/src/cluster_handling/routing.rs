@@ -843,6 +843,7 @@ fn base_routing(cmd: &[u8]) -> RouteBy {
         | b"FT.EXPLAIN"
         | b"FT.EXPLAINCLI"
         | b"FT.INFO"
+        | b"FT.PROFILE"
         | b"FT.SEARCH"
         | b"FUNCTION LIST"
         | b"LASTSAVE"
@@ -1470,6 +1471,21 @@ mod tests_routing {
         // The index name is not a key, so FT.SEARCH must not be routed by its first argument.
         assert_eq!(
             RoutingInfo::for_routable(cmd("FT.SEARCH").arg("idx").arg("*")),
+            Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
+        );
+    }
+
+    #[test]
+    fn test_ft_profile_is_routed_as_a_keyless_command() {
+        // The index name is not a key, so FT.PROFILE must not be routed by its first argument.
+        assert_eq!(
+            RoutingInfo::for_routable(
+                cmd("FT.PROFILE")
+                    .arg("idx")
+                    .arg("SEARCH")
+                    .arg("QUERY")
+                    .arg("*")
+            ),
             Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
         );
     }

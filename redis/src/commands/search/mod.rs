@@ -9,6 +9,7 @@ mod common;
 pub mod create;
 mod explain;
 pub mod info;
+pub mod profile;
 pub mod query;
 
 pub use aggregate::*;
@@ -16,6 +17,7 @@ pub use common::SortOrder;
 pub use create::*;
 pub use explain::ExplainOptions;
 pub use info::*;
+pub use profile::*;
 pub use query::*;
 
 #[cfg(test)]

@@ -1,0 +1,107 @@
+*2
+    *5
+        :3
+        $9
+        product:1
+        *6
+            $5
+            title
+            $13
+            running shoes
+            $8
+            category
+            $5
+            shoes
+            $5
+            price
+            $2
+            80
+        $9
+        product:2
+        *6
+            $5
+            title
+            $13
+            leather boots
+            $8
+            category
+            $5
+            shoes
+            $5
+            price
+            $3
+            120
+    *4
+        +Shards
+        *1
+            *16
+                +Total profile time
+                $8
+                2.981083
+                +Parsing time
+                $8
+                0.096792
+                +Workers queue time
+                $8
+                0.141083
+                +Pipeline creation time
+                $8
+                0.035042
+                +Total GIL time
+                $8
+                2.677211
+                +Warning
+                *1
+                    +None
+                +Iterators profile
+                *10
+                    +Type
+                    +NUMERIC
+                    +Term
+                    +25 - 120
+                    +Time
+                    $8
+                    0.005748
+                    +Number of reading operations
+                    :3
+                    +Estimated number of matches
+                    :3
+                +Result processors profile
+                *4
+                    *6
+                        +Type
+                        +Index
+                        +Time
+                        $8
+                        0.013375
+                        +Results processed
+                        :3
+                    *6
+                        +Type
+                        +Scorer
+                        +Time
+                        $20
+                        6.250000000000006e-4
+                        +Results processed
+                        :3
+                    *6
+                        +Type
+                        +Sorter
+                        +Time
+                        $20
+                        0.007583000000000001
+                        +Results processed
+                        :2
+                    *8
+                        +Type
+                        +Threadsafe-Loader
+                        +GIL-Time
+                        $7
+                        2.65921
+                        +Time
+                        $18
+                        2.6618749999999998
+                        +Results processed
+                        :2
+        +Coordinator
+        *0
