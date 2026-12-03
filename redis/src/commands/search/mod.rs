@@ -5,5 +5,7 @@
 //! Documentation: <https://redis.io/docs/latest/develop/ai/search-and-query/>
 
 pub mod create;
+mod drop_index;
 
 pub use create::*;
+pub use drop_index::*;

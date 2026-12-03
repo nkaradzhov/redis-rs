@@ -649,7 +649,6 @@ impl ResponsePolicy {
 
             b"KEYS"
             | b"FT._ALIASLIST"
-            | b"FT._LIST"
             | b"MGET"
             | b"JSON.MGET"
             | b"SLOWLOG GET"
@@ -732,7 +731,6 @@ fn base_routing(cmd: &[u8]) -> RouteBy {
         | b"FLUSHALL"
         | b"FLUSHDB"
         | b"FT._ALIASLIST"
-        | b"FT._LIST"
         | b"FUNCTION DELETE"
         | b"FUNCTION FLUSH"
         | b"FUNCTION LOAD"
@@ -829,6 +827,8 @@ fn base_routing(cmd: &[u8]) -> RouteBy {
         | b"COMMAND"
         | b"CONFIG GET"
         | b"ECHO"
+        // Every node knows every index, so one node gives the full list.
+        | b"FT._LIST"
         | b"FUNCTION LIST"
         | b"LASTSAVE"
         | b"LOLWUT"
@@ -1406,6 +1406,14 @@ mod tests_routing {
                 std::str::from_utf8(cmd.arg_idx(0).unwrap()).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn test_ft_list_is_routed_to_a_random_node() {
+        assert_eq!(
+            RoutingInfo::for_routable(&cmd("FT._LIST")),
+            Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
+        );
     }
 
     #[cfg(feature = "search")]

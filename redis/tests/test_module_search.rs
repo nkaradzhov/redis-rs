@@ -1002,6 +1002,168 @@ fn test_module_search_ft_create_schema_geoshape_field() {
     run_ft_create_schema_geoshape_field(&mut ctx.connection(), |_| {});
 }
 
+// FT.DROPINDEX and FT._LIST
+
+/// Returns the code and the details of a server error as one string, as the server sent them.
+fn server_error_message(error: redis::RedisError) -> String {
+    let server_error = redis::ServerError::try_from(error).unwrap();
+    format!(
+        "{} {}",
+        server_error.code(),
+        server_error.details().unwrap_or_default()
+    )
+}
+
+/// Creates an index over the keys that start with `prefix`, and adds one document to it.
+/// Returns the key of the document.
+fn create_index_with_a_document<C, F>(
+    con: &mut C,
+    index_name: &str,
+    prefix: &str,
+    on_created: &mut F,
+) -> String
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    let options = CreateOptions::new().on(IndexDataType::Hash).prefix(prefix);
+    let schema = SearchSchema::new(TEXT_FIELD_NAME, SchemaTextField::new());
+    assert_eq!(
+        con.ft_create(index_name, &options, &schema),
+        Ok("OK".to_string())
+    );
+    on_created(index_name);
+    let key = format!("{prefix}1");
+    assert_eq!(con.hset(&key, TEXT_FIELD_NAME, "one"), Ok(1));
+    key
+}
+
+fn run_ft_list<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_index_with_a_document(con, "list_index_a", "list_a:", &mut on_created);
+    create_index_with_a_document(con, "list_index_b", "list_b:", &mut on_created);
+
+    let mut index_names: Vec<String> = con.ft_list().unwrap();
+    index_names.sort();
+    assert_eq!(index_names, vec!["list_index_a", "list_index_b"]);
+}
+
+#[test]
+fn test_module_search_ft_list() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    run_ft_list(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_dropindex_keeps_the_documents<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    let key = create_index_with_a_document(con, "kept_index", "kept:", &mut on_created);
+
+    assert_eq!(
+        con.ft_dropindex("kept_index", &DropIndexOptions::new()),
+        Ok(())
+    );
+    assert_eq!(con.exists(&key), Ok(true));
+}
+
+#[test]
+fn test_module_search_ft_dropindex_keeps_the_documents() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    let mut con = ctx.connection();
+    run_ft_dropindex_keeps_the_documents(&mut con, |_| {});
+    assert_eq!(con.ft_list(), Ok(Vec::<String>::new()));
+}
+
+fn run_ft_dropindex_deletes_the_documents<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20);
+
+    let key = create_index_with_a_document(con, "deleted_index", "deleted:", &mut on_created);
+
+    let options = DropIndexOptions::new().delete_documents();
+    assert_eq!(con.ft_dropindex("deleted_index", &options), Ok(()));
+    // The server deletes the documents after it replies.
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    while con.exists(&key) == Ok(true) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{key} was not deleted within {TIMEOUT:?}"
+        );
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+#[test]
+fn test_module_search_ft_dropindex_deletes_the_documents() {
+    // valkey-search has no DD argument, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_dropindex_deletes_the_documents(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_dropindex_rejects_delete_documents<C, F>(con: &mut C, mut on_created: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_index_with_a_document(con, "rejected_index", "rejected:", &mut on_created);
+
+    let options = DropIndexOptions::new().delete_documents();
+    let error = con
+        .ft_dropindex::<_, ()>("rejected_index", &options)
+        .unwrap_err();
+    assert_eq!(
+        server_error_message(error),
+        "ERR wrong number of arguments for 'FT.DROPINDEX' command"
+    );
+}
+
+#[test]
+fn test_module_search_ft_dropindex_rejects_delete_documents() {
+    let ctx = run_test_if_version_supported!(VALKEY_SEARCH_ANY, &[Module::Search]);
+    run_ft_dropindex_rejects_delete_documents(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_dropindex_of_a_missing_index<C: redis::ConnectionLike>(con: &mut C) {
+    let error = con
+        .ft_dropindex::<_, ()>("missing_index", &DropIndexOptions::new())
+        .unwrap_err();
+    let message = server_error_message(error);
+    // Each server, and older Redis versions, word the error differently.
+    assert!(
+        [
+            "missing_index: no such index",
+            "SEARCH_INDEX_NOT_FOUND Index not found: missing_index",
+            "Index with name 'missing_index' not found in database 0",
+        ]
+        .contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn test_module_search_ft_dropindex_of_a_missing_index() {
+    let ctx = run_test_if_version_supported!(
+        &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..],
+        &[Module::Search]
+    );
+    run_ft_dropindex_of_a_missing_index(&mut ctx.connection());
+}
+
 #[cfg(feature = "cluster")]
 mod cluster {
     use super::*;
@@ -1179,5 +1341,55 @@ mod cluster {
             .exec_async(&mut con)
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn test_module_search_ft_list() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        // Every primary has every index. The list must still name each index once.
+        run_ft_list(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_dropindex_keeps_the_documents() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_dropindex_keeps_the_documents(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_dropindex_deletes_the_documents() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_dropindex_deletes_the_documents(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_dropindex_rejects_delete_documents() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, VALKEY_SEARCH_ANY);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_dropindex_rejects_delete_documents(&mut ctx.connection(), |name| {
+            primaries.assert_index_propagated(name);
+        });
+    }
+
+    #[test]
+    fn test_module_search_ft_dropindex_of_a_missing_index() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, &[REDIS_SEARCH_8_0, VALKEY_SEARCH_ANY][..]);
+        // Wait until Search is ready on every primary, so the error comes from a ready node.
+        PrimaryConnections::from_cluster(&ctx);
+        run_ft_dropindex_of_a_missing_index(&mut ctx.connection());
     }
 }

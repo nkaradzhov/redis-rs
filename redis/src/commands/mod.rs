@@ -4,7 +4,7 @@ use crate::cmd::{Cmd, Iter, cmd};
 use crate::connection::{Connection, ConnectionLike, Msg, RedisConnectionInfo};
 use crate::pipeline::Pipeline;
 #[cfg(feature = "search")]
-use crate::search::{CreateOptions, SearchSchema};
+use crate::search::{CreateOptions, DropIndexOptions, SearchSchema};
 use crate::types::{
     ExistenceCheck, ExpireOption, Expiry, FieldExistenceCheck, FromRedisValue, IncrexResult,
     IntegerReplyOrNoOp, NumericBehavior, RedisResult, RedisWrite, SetExpiry, ToRedisArgs,
@@ -2885,6 +2885,63 @@ implement_commands! {
         schema: &SearchSchema
     ) -> (String) {
         ready_cmd!("FT.CREATE", index_name, options, "SCHEMA", schema).take()
+    }
+
+    /// Delete a search index. The documents stay, unless the options say to delete them.
+    ///
+    /// ```text
+    /// FT.DROPINDEX index [DD]
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::DropIndexOptions};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// // Delete the index and keep its documents.
+    /// let _: () = con.ft_dropindex("products", &DropIndexOptions::new())?;
+    ///
+    /// // Delete the index together with its documents.
+    /// let options = DropIndexOptions::new().delete_documents();
+    /// let _: () = con.ft_dropindex("orders", &options)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.dropindex)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_dropindex<K: ToSingleRedisArg>(index_name: K, options: &DropIndexOptions) -> (()) {
+        ready_cmd!("FT.DROPINDEX", index_name, options).take()
+    }
+
+    /// Get the names of all search indexes.
+    ///
+    /// ```text
+    /// FT._LIST
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let index_names: Vec<String> = con.ft_list()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft._list)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_list<>() -> (Vec<String>) {
+        ready_cmd!("FT._LIST").take()
     }
 
     // script commands
