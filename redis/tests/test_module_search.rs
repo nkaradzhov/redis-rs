@@ -1322,6 +1322,50 @@ fn test_module_search_ft_alter_of_a_missing_index() {
     run_ft_alter_of_a_missing_index(&mut ctx.connection());
 }
 
+/// Polls until the dictionary holds exactly the given terms, because a cluster applies a
+/// dictionary change on the other nodes after the command returns.
+fn wait_until_dict_holds<C: redis::ConnectionLike>(con: &mut C, dict: &str, expected: &[&str]) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let mut terms: Vec<String> = con.ft_dictdump(dict).unwrap();
+        terms.sort_unstable();
+        if terms == expected {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{dict} holds {terms:?}, expected {expected:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn run_ft_dict_commands<C: redis::ConnectionLike>(con: &mut C) {
+    let dict = "dict_commands_brands";
+    assert_eq!(con.ft_dictdump(dict), Ok(Vec::<String>::new()));
+
+    assert_eq!(con.ft_dictadd(dict, &["acme", "globex", "initech"]), Ok(3));
+    wait_until_dict_holds(con, dict, &["acme", "globex", "initech"]);
+
+    // Only the new term counts.
+    assert_eq!(con.ft_dictadd(dict, &["acme", "umbrella"]), Ok(1));
+    wait_until_dict_holds(con, dict, &["acme", "globex", "initech", "umbrella"]);
+
+    // Only the term that the dictionary holds counts.
+    assert_eq!(con.ft_dictdel(dict, &["globex", "missing_term"]), Ok(1));
+    wait_until_dict_holds(con, dict, &["acme", "initech", "umbrella"]);
+
+    assert_eq!(con.ft_dictdel(dict, "acme"), Ok(1));
+    wait_until_dict_holds(con, dict, &["initech", "umbrella"]);
+}
+
+#[test]
+fn test_module_search_ft_dict_commands() {
+    // valkey-search has no dictionaries, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_dict_commands(&mut ctx.connection());
+}
+
 #[cfg(feature = "cluster")]
 mod cluster {
     use super::*;
@@ -1578,5 +1622,14 @@ mod cluster {
         // Wait until Search is ready on every primary, so the error comes from a ready node.
         PrimaryConnections::from_cluster(&ctx);
         run_ft_alter_of_a_missing_index(&mut ctx.connection());
+    }
+
+    #[test]
+    fn test_module_search_ft_dict_commands() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        // Wait until Search is ready on every primary, so each command reaches a ready node.
+        PrimaryConnections::from_cluster(&ctx);
+        run_ft_dict_commands(&mut ctx.connection());
     }
 }

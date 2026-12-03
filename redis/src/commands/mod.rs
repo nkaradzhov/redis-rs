@@ -3051,6 +3051,86 @@ implement_commands! {
         ready_cmd!("FT.ALTER", index_name, options, "SCHEMA", "ADD", schema).take()
     }
 
+    /// Add terms to a dictionary, and return the number of terms that were new.
+    ///
+    /// ```text
+    /// FT.DICTADD dict term [term ...]
+    /// ```
+    ///
+    /// The server creates the dictionary if it does not exist.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let added: usize = con.ft_dictadd("brands", &["acme", "globex"])?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.dictadd)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_dictadd<D: ToSingleRedisArg, T: ToRedisArgs>(dict: D, terms: T) -> (usize) {
+        ready_cmd!("FT.DICTADD", dict, terms).take()
+    }
+
+    /// Delete terms from a dictionary, and return the number of terms that were deleted.
+    ///
+    /// ```text
+    /// FT.DICTDEL dict term [term ...]
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let deleted: usize = con.ft_dictdel("brands", "acme")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.dictdel)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_dictdel<D: ToSingleRedisArg, T: ToRedisArgs>(dict: D, terms: T) -> (usize) {
+        ready_cmd!("FT.DICTDEL", dict, terms).take()
+    }
+
+    /// Return all terms of a dictionary. The list is empty if the dictionary does not exist.
+    ///
+    /// ```text
+    /// FT.DICTDUMP dict
+    /// ```
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::Commands;
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let terms: Vec<String> = con.ft_dictdump("brands")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.dictdump)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_dictdump<D: ToSingleRedisArg>(dict: D) -> (Vec<String>) {
+        ready_cmd!("FT.DICTDUMP", dict).take()
+    }
+
     // script commands
 
     /// Load a script.

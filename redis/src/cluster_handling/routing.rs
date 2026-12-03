@@ -827,6 +827,7 @@ fn base_routing(cmd: &[u8]) -> RouteBy {
         | b"COMMAND"
         | b"CONFIG GET"
         | b"ECHO"
+        | b"FT.DICTDUMP"
         // Every node knows every index, so one node gives the full list.
         | b"FT._LIST"
         | b"FUNCTION LIST"
@@ -1406,6 +1407,16 @@ mod tests_routing {
                 std::str::from_utf8(cmd.arg_idx(0).unwrap()).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn test_ft_dictdump_is_routed_as_a_keyless_command() {
+        // The dictionary name is not a key, so FT.DICTDUMP must not be routed by its first
+        // argument.
+        assert_eq!(
+            RoutingInfo::for_routable(cmd("FT.DICTDUMP").arg("dict")),
+            Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
+        );
     }
 
     #[test]
