@@ -7,12 +7,14 @@
 pub mod aggregate;
 mod common;
 pub mod create;
+mod explain;
 pub mod info;
 pub mod query;
 
 pub use aggregate::*;
 pub use common::SortOrder;
 pub use create::*;
+pub use explain::ExplainOptions;
 pub use info::*;
 pub use query::*;
 

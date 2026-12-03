@@ -6,7 +6,7 @@ use crate::pipeline::Pipeline;
 #[cfg(feature = "search")]
 use crate::search::{
     AggregateOptions, AggregateReply, CreateOptions, CursorOptions, CursorReadOptions, CursorReply,
-    InfoReply, SearchOptions, SearchSchema,
+    ExplainOptions, InfoReply, SearchOptions, SearchSchema,
 };
 use crate::types::{
     ExistenceCheck, ExpireOption, Expiry, FieldExistenceCheck, FromRedisValue, IncrexResult,
@@ -3116,6 +3116,72 @@ implement_commands! {
     #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
     fn ft_cursor_del<K: ToSingleRedisArg>(index_name: K, cursor_id: u64) -> (()) {
         ready_cmd!("FT.CURSOR", "DEL", index_name, cursor_id).take()
+    }
+
+    /// Return the execution plan of a query as one text, without running the query.
+    ///
+    /// ```text
+    /// FT.EXPLAIN index query [DIALECT dialect]
+    /// ```
+    ///
+    /// The plan is a tree of the query's parts, one part on each line. Its layout is for
+    /// people to read, so do not parse it.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::ExplainOptions};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let plan: String = con.ft_explain(
+    ///     "products",
+    ///     "@title:shoes @price:[10 100]",
+    ///     &ExplainOptions::new().dialect(2),
+    /// )?;
+    /// println!("{plan}");
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.explain)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_explain<K: ToSingleRedisArg, Q: ToSingleRedisArg>(index_name: K, query: Q, options: &ExplainOptions) -> (String) {
+        ready_cmd!("FT.EXPLAIN", index_name, query, options).take()
+    }
+
+    /// Return the execution plan of a query as a list of lines, without running the query.
+    ///
+    /// ```text
+    /// FT.EXPLAINCLI index query [DIALECT dialect]
+    /// ```
+    ///
+    /// The lines hold the same plan that [`ft_explain`](Self::ft_explain) returns as one text.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use redis::{Commands, search::ExplainOptions};
+    ///
+    /// # fn example() -> redis::RedisResult<()> {
+    /// # let client = redis::Client::open("redis://127.0.0.1/")?;
+    /// # let mut con = client.get_connection()?;
+    /// let lines: Vec<String> =
+    ///     con.ft_explaincli("products", "@title:shoes", &ExplainOptions::new())?;
+    /// for line in lines {
+    ///     println!("{line}");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [Redis Docs](https://redis.io/commands/ft.explaincli)
+    #[cfg(feature = "search")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+    fn ft_explaincli<K: ToSingleRedisArg, Q: ToSingleRedisArg>(index_name: K, query: Q, options: &ExplainOptions) -> (Vec<String>) {
+        ready_cmd!("FT.EXPLAINCLI", index_name, query, options).take()
     }
 
     // script commands

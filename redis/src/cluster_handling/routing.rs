@@ -840,6 +840,8 @@ fn base_routing(cmd: &[u8]) -> RouteBy {
         | b"CONFIG GET"
         | b"ECHO"
         | b"FT.CREATE"
+        | b"FT.EXPLAIN"
+        | b"FT.EXPLAINCLI"
         | b"FT.INFO"
         | b"FT.SEARCH"
         | b"FUNCTION LIST"
@@ -1470,6 +1472,19 @@ mod tests_routing {
             RoutingInfo::for_routable(cmd("FT.SEARCH").arg("idx").arg("*")),
             Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random))
         );
+    }
+
+    #[test]
+    fn test_ft_explain_commands_are_routed_as_keyless_commands() {
+        // The index name is not a key, so these commands must not be routed by their first
+        // argument.
+        for name in ["FT.EXPLAIN", "FT.EXPLAINCLI"] {
+            assert_eq!(
+                RoutingInfo::for_routable(cmd(name).arg("idx").arg("*")),
+                Some(RoutingInfo::SingleNode(SingleNodeRoutingInfo::Random)),
+                "{name}"
+            );
+        }
     }
 
     #[cfg(feature = "search")]

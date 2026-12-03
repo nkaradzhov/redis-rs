@@ -1625,6 +1625,79 @@ fn test_module_search_ft_cursor_del() {
     run_ft_cursor_del(&mut ctx.connection(), |_| {});
 }
 
+fn run_ft_explain<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+    let query = "@title:shoes @price:[10 100]";
+    let options = ExplainOptions::new().dialect(2);
+
+    let plan: String = con.ft_explain(PRODUCTS_INDEX, query, &options).unwrap();
+    for part in ["INTERSECT", "@title:shoes", "@price"] {
+        assert!(plan.contains(part), "no {part} in the plan: {plan}");
+    }
+
+    let lines: Vec<String> = con.ft_explaincli(PRODUCTS_INDEX, query, &options).unwrap();
+    assert!(
+        lines.len() > 1,
+        "the plan is not split into lines: {lines:?}"
+    );
+    for part in ["INTERSECT", "@title:shoes", "@price"] {
+        assert!(
+            lines.iter().any(|line| line.contains(part)),
+            "no {part} in the plan: {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn test_module_search_ft_explain() {
+    // The valkey-search version under test has no FT.EXPLAIN, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_explain(&mut ctx.connection(), |_| {});
+}
+
+fn run_ft_explain_with_a_syntax_error<C, F>(con: &mut C, sync: F)
+where
+    C: redis::ConnectionLike,
+    F: FnMut(&str),
+{
+    create_products_index(con, sync);
+    let options = ExplainOptions::new();
+    // Older Redis versions word the error without the error code.
+    let expected = [
+        "Syntax error at offset 8 near shoes",
+        "SEARCH_SYNTAX Syntax error at offset 8 near shoes",
+    ];
+
+    let error = con
+        .ft_explain::<_, _, String>(PRODUCTS_INDEX, "@title:(shoes", &options)
+        .unwrap_err();
+    let message = server_error_message(error);
+    assert!(
+        expected.contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+
+    let error = con
+        .ft_explaincli::<_, _, Vec<String>>(PRODUCTS_INDEX, "@title:(shoes", &options)
+        .unwrap_err();
+    let message = server_error_message(error);
+    assert!(
+        expected.contains(&message.as_str()),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn test_module_search_ft_explain_with_a_syntax_error() {
+    // The valkey-search version under test has no FT.EXPLAIN, so this runs on Redis only.
+    let ctx = run_test_if_version_supported!(REDIS_SEARCH_8_0, &[Module::Search]);
+    run_ft_explain_with_a_syntax_error(&mut ctx.connection(), |_| {});
+}
+
 #[cfg(feature = "cluster")]
 mod cluster {
     use super::*;
@@ -1845,5 +1918,21 @@ mod cluster {
         skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
         let mut primaries = PrimaryConnections::from_cluster(&ctx);
         run_ft_cursor_del(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_explain() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_explain(&mut ctx.connection(), sync_primaries(&mut primaries));
+    }
+
+    #[test]
+    fn test_module_search_ft_explain_with_a_syntax_error() {
+        let ctx = setup_cluster_with_search_module();
+        skip_if_context_does_not_support!(ctx, REDIS_SEARCH_8_0);
+        let mut primaries = PrimaryConnections::from_cluster(&ctx);
+        run_ft_explain_with_a_syntax_error(&mut ctx.connection(), sync_primaries(&mut primaries));
     }
 }
