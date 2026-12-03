@@ -1046,7 +1046,12 @@ where
     create_index_with_a_document(con, "list_index_a", "list_a:", &mut on_created);
     create_index_with_a_document(con, "list_index_b", "list_b:", &mut on_created);
 
-    let mut index_names: Vec<String> = con.ft_list().unwrap();
+    let index_names: Vec<String> = con.ft_list().unwrap();
+    // The readiness wait of a valkey-search cluster can leave a probe index of its own.
+    let mut index_names: Vec<String> = index_names
+        .into_iter()
+        .filter(|name| name.starts_with("list_index_"))
+        .collect();
     index_names.sort();
     assert_eq!(index_names, vec!["list_index_a", "list_index_b"]);
 }
